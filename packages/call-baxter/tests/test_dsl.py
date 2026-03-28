@@ -107,3 +107,45 @@ def test_field_shorthand_types():
     opt = {f.name: f.type for f in defn.yields.optional}
     assert req == {"a": "string", "c": "datetime"}
     assert opt == {"b": "integer"}
+
+
+def test_action_executor_invocation_without_config():
+    """Verify executor can be called and returns correct result."""
+    plugin = PluginBuilder("test")
+
+    @plugin.action("test.invoke", description="Invoke me",
+                   expects={"message": "string"})
+    def do_thing(action: ActionInvocation, _runtime) -> ActionResult:
+        return ActionResult(ok=True, code="done", outputs={"echo": action.args["message"]})
+
+    r = _make_registry()
+    plugin.register_all(r, None)  # test config=None default
+
+    executor = r.action_executors["test.invoke"]
+    inv = ActionInvocation(kind="test.invoke", args={"message": "hello"})
+    result = executor(inv, None)
+    assert result.ok
+    assert result.outputs["echo"] == "hello"
+
+
+def test_event_with_no_yields():
+    """yields=None should produce an empty ContextSpec."""
+    plugin = PluginBuilder("test")
+
+    @plugin.event("test.empty", description="No fields")
+    def _(): pass
+
+    r = _make_registry()
+    plugin.register_all(r, {})
+
+    defn = r.event_definitions["test.empty"]
+    assert defn.yields.required == []
+    assert defn.yields.optional == []
+
+
+def test_invalid_type_raises_early():
+    plugin = PluginBuilder("test")
+    with pytest.raises(ValueError, match="unknown type"):
+        @plugin.event("test.bad", description="Bad type",
+                      yields={"ref": "str"})  # 'str' is not valid, should be 'string'
+        def _(): pass

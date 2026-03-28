@@ -7,8 +7,10 @@ from collections.abc import Callable
 from typing import Any
 
 from .context import ContextFieldSpec, ContextSpec
-from .models import ActionDefinition, ActionInvocation, ActionResult, EventDefinition, EventEnvelope, IngressDefinition, PollerDefinition
+from .models import ActionDefinition, EventDefinition, EventEnvelope, IngressDefinition, PollerDefinition
 from .registry import Registry
+
+_VALID_TYPES = {"string", "integer", "number", "boolean", "object", "array", "datetime"}
 
 
 def _parse_fields(spec: dict[str, str]) -> ContextSpec:
@@ -21,7 +23,12 @@ def _parse_fields(spec: dict[str, str]) -> ContextSpec:
     optional: list[ContextFieldSpec] = []
     for raw_key, type_str in spec.items():
         is_optional = raw_key.endswith("?")
-        name = raw_key.rstrip("?")
+        name = raw_key.removesuffix("?")
+        if type_str not in _VALID_TYPES:
+            raise ValueError(
+                f"field {name!r}: unknown type {type_str!r}. "
+                f"Valid types: {', '.join(sorted(_VALID_TYPES))}"
+            )
         field = ContextFieldSpec(name=name, type=type_str, description=name.replace("_", " "))
         if is_optional:
             optional.append(field)
