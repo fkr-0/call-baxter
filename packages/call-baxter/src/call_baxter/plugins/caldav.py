@@ -89,7 +89,7 @@ def poll_agenda(config: dict[str, Any]) -> list[EventEnvelope]:
 @plugin.action("caldav.add_event",
                description="Create a new calendar event via CalDAV",
                expects={"summary": "string", "start": "datetime", "end": "datetime",
-                        "calendar?": "string", "all_day?": "boolean"})
+                        "calendar?": "string"})
 def add_event(plugin_config: dict, action: ActionInvocation, _runtime) -> ActionResult:
     import caldav
     args = action.args
