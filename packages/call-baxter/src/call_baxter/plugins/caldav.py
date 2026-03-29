@@ -1,0 +1,170 @@
+# src/call_baxter/plugins/caldav.py
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from ..dsl import PluginBuilder
+from ..models import ActionInvocation, ActionResult, EventEnvelope
+from ..registry import Registry
+
+plugin = PluginBuilder("caldav")
+
+
+@plugin.event("caldav.event.upcoming",
+              description="A new upcoming calendar event was discovered in the agenda window",
+              yields={"uid": "string", "summary": "string", "start": "datetime",
+                      "calendar?": "string", "end?": "datetime"})
+def _(): pass
+
+
+@plugin.event("caldav.event.starting_soon",
+              description="A calendar event starts within the configured soon_minutes window",
+              yields={"uid": "string", "summary": "string", "start": "datetime",
+                      "minutes_until": "number", "calendar?": "string"})
+def _(): pass  # noqa: F811
+
+
+@plugin.poller("caldav.agenda",
+               description="Poll CalDAV for upcoming and soon-starting events")
+def poll_agenda(config: dict[str, Any]) -> list[EventEnvelope]:
+    import caldav
+    url = str(config["url"])
+    username = str(config["username"])
+    password = str(config["password"])
+    days_ahead = int(config.get("days_ahead", 14))
+    soon_minutes = float(config.get("soon_minutes", 15.0))
+    source = str(config.get("source", "caldav"))
+    seen: set[str] = config.setdefault("_seen", set())
+    starting_soon_seen: set[str] = config.setdefault("_soon_seen", set())
+    now = datetime.now(timezone.utc)
+    look_ahead = now + timedelta(days=days_ahead)
+    events: list[EventEnvelope] = []
+
+    with caldav.DAVClient(url=url, username=username, password=password) as client:
+        principal = client.principal()
+        for calendar in principal.calendars():
+            cal_name = getattr(calendar, "name", "")
+            for item in calendar.search(start=now, end=look_ahead, event=True, expand=True):
+                comp = item.icalendar_component
+                uid = str(comp.get("uid", ""))
+                summary = str(comp.get("summary", ""))
+                dtstart = comp.get("dtstart")
+                start_dt = _to_utc(dtstart.dt) if dtstart else None
+                dtend = comp.get("dtend")
+                end_dt = _to_utc(dtend.dt) if dtend else None
+
+                if not uid or start_dt is None:
+                    continue
+
+                if uid not in seen:
+                    seen.add(uid)
+                    events.append(EventEnvelope(
+                        source=source, kind="caldav.event.upcoming", occurred_at=now,
+                        attrs={
+                            "uid": uid,
+                            "summary": summary,
+                            "start": start_dt.isoformat(),
+                            **({"end": end_dt.isoformat()} if end_dt else {}),
+                            **({"calendar": cal_name} if cal_name else {}),
+                        },
+                    ))
+
+                minutes_until = (start_dt - now).total_seconds() / 60
+                if 0 <= minutes_until <= soon_minutes and uid not in starting_soon_seen:
+                    starting_soon_seen.add(uid)
+                    events.append(EventEnvelope(
+                        source=source, kind="caldav.event.starting_soon", occurred_at=now,
+                        attrs={
+                            "uid": uid,
+                            "summary": summary,
+                            "start": start_dt.isoformat(),
+                            "minutes_until": round(minutes_until, 1),
+                            **({"calendar": cal_name} if cal_name else {}),
+                        },
+                    ))
+    return events
+
+
+@plugin.action("caldav.add_event",
+               description="Create a new calendar event via CalDAV",
+               expects={"summary": "string", "start": "datetime", "end": "datetime",
+                        "calendar?": "string", "all_day?": "boolean"})
+def add_event(plugin_config: dict, action: ActionInvocation, _runtime) -> ActionResult:
+    import caldav
+    args = action.args
+    url, username, password = _creds(plugin_config)
+    with caldav.DAVClient(url=url, username=username, password=password) as client:
+        principal = client.principal()
+        cal = _get_calendar(principal, str(args.get("calendar", plugin_config.get("default_calendar", "personal"))))
+        event = cal.save_event(
+            dtstart=datetime.fromisoformat(str(args["start"])),
+            dtend=datetime.fromisoformat(str(args["end"])),
+            summary=str(args["summary"]),
+        )
+        uid = str(event.icalendar_component.get("uid", ""))
+    return ActionResult(ok=True, code="caldav.add_event", outputs={"uid": uid})
+
+
+@plugin.action("caldav.add_todo",
+               description="Create a new todo/task via CalDAV",
+               expects={"summary": "string", "due": "datetime", "calendar?": "string"})
+def add_todo(plugin_config: dict, action: ActionInvocation, _runtime) -> ActionResult:
+    import caldav
+    args = action.args
+    url, username, password = _creds(plugin_config)
+    with caldav.DAVClient(url=url, username=username, password=password) as client:
+        principal = client.principal()
+        cal = _get_calendar(principal, str(args.get("calendar", plugin_config.get("default_calendar", "personal"))))
+        todo = cal.save_todo(
+            summary=str(args["summary"]),
+            due=datetime.fromisoformat(str(args["due"])),
+        )
+        uid = str(todo.icalendar_component.get("uid", ""))
+    return ActionResult(ok=True, code="caldav.add_todo", outputs={"uid": uid})
+
+
+@plugin.action("caldav.complete_todo",
+               description="Mark a CalDAV todo as completed by UID",
+               expects={"uid": "string", "calendar?": "string"})
+def complete_todo(plugin_config: dict, action: ActionInvocation, _runtime) -> ActionResult:
+    import caldav
+    args = action.args
+    url, username, password = _creds(plugin_config)
+    with caldav.DAVClient(url=url, username=username, password=password) as client:
+        principal = client.principal()
+        cal = _get_calendar(principal, str(args.get("calendar", plugin_config.get("default_calendar", "personal"))))
+        uid = str(args["uid"])
+        for item in cal.todos():
+            if str(item.icalendar_component.get("uid", "")) == uid:
+                item.complete()
+                return ActionResult(ok=True, code="caldav.complete_todo", outputs={"uid": uid})
+    return ActionResult(ok=False, code="caldav.complete_todo.not_found",
+                        message=f"todo uid {args['uid']} not found")
+
+
+def register(registry: Registry, config: dict[str, Any] | None = None) -> None:
+    plugin.register_all(registry, config)
+
+
+def _creds(config: dict) -> tuple[str, str, str]:
+    return str(config["url"]), str(config["username"]), str(config["password"])
+
+
+def _get_calendar(principal, name: str):
+    for cal in principal.calendars():
+        if getattr(cal, "name", "") == name:
+            return cal
+    cals = principal.calendars()
+    if cals:
+        return cals[0]
+    raise ValueError(f"no calendar found matching {name!r}")
+
+
+def _to_utc(dt) -> datetime:
+    if isinstance(dt, datetime):
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    # date-only value → midnight UTC
+    return datetime(dt.year, dt.month, dt.day, tzinfo=timezone.utc)
