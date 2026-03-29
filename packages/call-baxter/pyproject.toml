@@ -23,11 +23,13 @@ dependencies = [
 
 [project.optional-dependencies]
 docker = ["docker>=7.0.0"]
+mqtt = ["aiomqtt>=2.0.0"]
 dev = [
   "pytest>=8.3.0",
   "ruff>=0.11.0",
   "mypy>=1.15.0",
   "docker>=7.0.0",
+  "aiomqtt>=2.0.0",
 ]
 
 [project.scripts]
@@ -52,5 +54,6 @@ warn_unreachable = true
 
 [dependency-groups]
 dev = [
+    "aiomqtt>=2.5.1",
     "docker>=7.1.0",
 ]
