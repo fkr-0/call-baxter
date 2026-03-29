@@ -62,13 +62,7 @@ def poll_containers(config: dict[str, Any]) -> list[EventEnvelope]:
 
     for name, (cid, running) in current.items():
         prev = state.get(name)
-        if prev is None:
-            kind = "docker.container.up" if running else "docker.container.down"
-            events.append(EventEnvelope(
-                source=source, kind=kind, occurred_at=now,
-                attrs={"name": name, "container_id": cid, "status": "running" if running else "stopped"},
-            ))
-        elif prev != running:
+        if prev is None or prev != running:
             kind = "docker.container.up" if running else "docker.container.down"
             events.append(EventEnvelope(
                 source=source, kind=kind, occurred_at=now,
