@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Protocol
+
+import httpx
+
+from .config import RuntimeFileConfig
+from .models import ActionInvocation, EventEnvelope
+from .runtime import RuntimeApp, build_runtime
+
+
+class RuntimeClient(Protocol):
+    def health(self) -> dict[str, Any]: ...
+    def reload(self) -> dict[str, Any]: ...
+    def list_plugins(self) -> list[str]: ...
+    def list_rules(self) -> list[dict[str, Any]]: ...
+    def event_context(self, kind: str | None = None) -> Any: ...
+    def action_context(self, kind: str | None = None) -> Any: ...
+    def list_events(self, kind: str | None = None) -> list[dict[str, Any]]: ...
+    def list_actions(self, kind: str | None = None) -> list[dict[str, Any]]: ...
+    def publish_event(self, event: EventEnvelope) -> dict[str, Any]: ...
+    def execute_action(self, action: ActionInvocation) -> dict[str, Any]: ...
+    def list_ingress(self) -> list[dict[str, Any]]: ...
+    def run_ingress(self, name: str, payload: dict[str, Any]) -> dict[str, Any]: ...
+    def list_pollers(self) -> list[dict[str, Any]]: ...
+    def run_poller(self, name: str, config: dict[str, Any] | None = None) -> dict[str, Any]: ...
+    def list_schedules(self) -> list[dict[str, Any]]: ...
+    def sync_schedules(self) -> list[dict[str, Any]]: ...
+    def run_due_schedules(self) -> list[dict[str, Any]]: ...
+
+
+class LocalRuntimeClient:
+    def __init__(self, runtime: RuntimeApp):
+        self.runtime = runtime
+
+    def health(self) -> dict[str, Any]:
+        return self.runtime.health().model_dump()
+
+    def reload(self) -> dict[str, Any]:
+        return self.runtime.reload()
+
+    def list_plugins(self) -> list[str]:
+        return self.runtime.list_plugins()
+
+    def list_rules(self) -> list[dict[str, Any]]:
+        return self.runtime.list_rules()
+
+    def event_context(self, kind: str | None = None) -> Any:
+        return self.runtime.event_context(kind)
+
+    def action_context(self, kind: str | None = None) -> Any:
+        return self.runtime.action_context(kind)
+
+    def list_events(self, kind: str | None = None) -> list[dict[str, Any]]:
+        return self.runtime.list_events(kind)
+
+    def list_actions(self, kind: str | None = None) -> list[dict[str, Any]]:
+        return self.runtime.list_actions(kind)
+
+    def publish_event(self, event: EventEnvelope) -> dict[str, Any]:
+        return self.runtime.publish_event(event).model_dump()
+
+    def execute_action(self, action: ActionInvocation) -> dict[str, Any]:
+        action_ref, result = self.runtime.execute_action(action)
+        return {'action_ref': action_ref, 'result': result.model_dump()}
+
+    def list_ingress(self) -> list[dict[str, Any]]:
+        return self.runtime.list_ingress()
+
+    def run_ingress(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return self.runtime.run_ingress(name, payload).model_dump()
+
+    def list_pollers(self) -> list[dict[str, Any]]:
+        return self.runtime.list_pollers()
+
+    def run_poller(self, name: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self.runtime.run_poller(name, config).model_dump()
+
+    def list_schedules(self) -> list[dict[str, Any]]:
+        return self.runtime.db.list_schedules()
+
+    def sync_schedules(self) -> list[dict[str, Any]]:
+        return self.runtime.sync_schedules()
+
+    def run_due_schedules(self) -> list[dict[str, Any]]:
+        return self.runtime.run_due_schedules()
+
+
+class HttpRuntimeClient:
+    def __init__(self, base_url: str):
+        self.base_url = base_url.rstrip('/')
+
+    def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        with httpx.Client(base_url=self.base_url) as client:
+            return client.get(path, params=params).json()
+
+    def _post(self, path: str, payload: dict[str, Any] | None = None) -> Any:
+        with httpx.Client(base_url=self.base_url) as client:
+            return client.post(path, json=payload or {}).json()
+
+    def health(self) -> dict[str, Any]:
+        return self._get('/v1/health')
+
+    def reload(self) -> dict[str, Any]:
+        return self._post('/v1/reload')
+
+    def list_plugins(self) -> list[str]:
+        return self._get('/v1/plugins')['items']
+
+    def list_rules(self) -> list[dict[str, Any]]:
+        return self._get('/v1/rules')['items']
+
+    def event_context(self, kind: str | None = None) -> Any:
+        return self._get('/v1/context/events', params={'kind': kind} if kind else None)
+
+    def action_context(self, kind: str | None = None) -> Any:
+        return self._get('/v1/context/actions', params={'kind': kind} if kind else None)
+
+    def list_events(self, kind: str | None = None) -> list[dict[str, Any]]:
+        return self._get('/v1/events', params={'kind': kind} if kind else None)['items']
+
+    def list_actions(self, kind: str | None = None) -> list[dict[str, Any]]:
+        return self._get('/v1/actions', params={'kind': kind} if kind else None)['items']
+
+    def publish_event(self, event: EventEnvelope) -> dict[str, Any]:
+        return self._post('/v1/events/publish', event.model_dump(mode='json'))
+
+    def execute_action(self, action: ActionInvocation) -> dict[str, Any]:
+        return self._post('/v1/actions/execute', action.model_dump(mode='json'))
+
+    def list_ingress(self) -> list[dict[str, Any]]:
+        return self._get('/v1/ingress')['items']
+
+    def run_ingress(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._post(f'/v1/ingress/{name}', payload)
+
+    def list_pollers(self) -> list[dict[str, Any]]:
+        return self._get('/v1/pollers')['items']
+
+    def run_poller(self, name: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._post(f'/v1/pollers/{name}/run', config or {})
+
+    def list_schedules(self) -> list[dict[str, Any]]:
+        return self._get('/v1/schedules')['items']
+
+    def sync_schedules(self) -> list[dict[str, Any]]:
+        return self._post('/v1/schedules/sync')['items']
+
+    def run_due_schedules(self) -> list[dict[str, Any]]:
+        return self._post('/v1/schedules/run-due')['items']
+
+
+def build_client(config_file: str | Path, database_url: str | Path | None = None, daemon_url: str | None = None) -> RuntimeClient:
+    if daemon_url:
+        return HttpRuntimeClient(daemon_url)
+    config = RuntimeFileConfig.load(config_file)
+    db_path = database_url or Path(config_file).parent / 'call-baxter.db'
+    return LocalRuntimeClient(build_runtime(config, db_path))
+
+
+def load_payload_file(path: str | Path) -> dict[str, Any]:
+    raw = Path(path).read_text(encoding='utf-8')
+    return json.loads(raw)

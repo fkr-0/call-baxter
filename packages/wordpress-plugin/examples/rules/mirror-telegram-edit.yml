@@ -1,0 +1,10 @@
+id: mirror-telegram-edit
+enabled: true
+match:
+  source: telegram
+  kind: telegram.message.edited
+actions:
+  - kind: wordpress.mirror_telegram_message
+    args:
+      update: "{{ event.attrs.raw_update }}"
+      required_hashtag: "#blog"

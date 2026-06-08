@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+import os
+import re
+
+import yaml
+from pydantic import BaseModel, Field
+
+from .models import ScheduleSpec
+
+
+class PluginSpec(BaseModel):
+    module: str
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class RuntimeFileConfig(BaseModel):
+    plugins: list[str | PluginSpec] = Field(default_factory=list)
+    plugin_config: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    rules_dir: str = 'rules.d'
+    schedules: list[ScheduleSpec] = Field(default_factory=list)
+    discover_entry_points: bool = False
+    entry_point_groups: list[str] = Field(default_factory=lambda: ['call_baxter.plugins'])
+
+    @classmethod
+    def load(cls, path: str | Path) -> 'RuntimeFileConfig':
+        path = Path(path)
+        payload: dict[str, Any] = yaml.safe_load(path.read_text(encoding='utf-8')) or {}
+        payload = _expand_env(payload)
+        cfg = cls.model_validate(payload)
+        rules_dir = Path(cfg.rules_dir)
+        if not rules_dir.is_absolute():
+            rules_dir = (path.parent / rules_dir).resolve()
+        return cfg.model_copy(update={'rules_dir': str(rules_dir)})
+
+    def normalized_plugins(self) -> list[PluginSpec]:
+        specs: list[PluginSpec] = []
+        for item in self.plugins:
+            if isinstance(item, str):
+                specs.append(PluginSpec(module=item, config=self.plugin_config.get(item, {})))
+            else:
+                merged = {**self.plugin_config.get(item.module, {}), **item.config}
+                specs.append(PluginSpec(module=item.module, config=merged))
+        return specs
+
+_ENV_PATTERN = re.compile(r'\$\{([^}:]+)(?::-([^}]*))?\}')
+
+
+def _expand_env(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _expand_env(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_expand_env(item) for item in value]
+    if isinstance(value, str):
+        def repl(match: re.Match[str]) -> str:
+            name = match.group(1)
+            default = match.group(2)
+            return os.environ.get(name, default or '')
+
+        return _ENV_PATTERN.sub(repl, value)
+    return value

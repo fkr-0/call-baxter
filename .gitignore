@@ -1,0 +1,31 @@
+.DS_Store
+.idea/
+*.log
+tmp/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local environments and secrets
+.env
+.env.*
+!.env.example
+**/.venv/
+
+# Runtime/deploy state
+infra/run/
+infra/data/
+infra/caddy_data/
+infra/caddy_config/
+
+# Extra local environments and secret-like env files
+.venv-e2e/
+wordpress.env
+*.env
+!*.env.example
+

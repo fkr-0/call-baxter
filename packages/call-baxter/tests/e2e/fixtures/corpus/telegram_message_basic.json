@@ -1,0 +1,50 @@
+{
+  "name": "telegram_message_basic",
+  "description": "basic message ingress should emit telegram.message.new and persist projection message",
+  "config": {
+    "telegram": {
+      "enabled": true
+    }
+  },
+  "steps": [
+    {
+      "kind": "ingress",
+      "name": "telegram.update",
+      "payload": {
+        "update_id": 31001,
+        "message": {
+          "message_id": 9001,
+          "date": 1710000000,
+          "text": "hello from corpus",
+          "chat": {
+            "id": -1001234567890,
+            "type": "supergroup",
+            "title": "Ops"
+          },
+          "from": {
+            "id": 42,
+            "is_bot": false,
+            "first_name": "Alice",
+            "username": "alice"
+          }
+        }
+      }
+    }
+  ],
+  "assertions": {
+    "event_kinds_present": [
+      "telegram.message.new"
+    ],
+    "projection_min_counts": {
+      "messages": 1,
+      "callbacks": 0,
+      "media": 0
+    },
+    "idempotency": {
+      "repeat_step_indexes": [
+        0
+      ],
+      "stable_projection_counts": true
+    }
+  }
+}

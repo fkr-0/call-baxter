@@ -1,0 +1,11 @@
+plugins:
+  - call_baxter.plugins.system
+  - call_baxter.plugins.telegram
+rules_dir: ./rules.d
+schedules:
+  - name: heartbeat-demo
+    poller: system.heartbeat
+    interval_seconds: 60
+    enabled: true
+    config:
+      message: from-schedule

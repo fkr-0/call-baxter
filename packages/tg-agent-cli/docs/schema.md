@@ -1,0 +1,98 @@
+# Schema notes
+
+The schema is intentionally browse-oriented.
+
+## Main tables
+
+```text
+tg_updates
+  raw incoming updates with source + status
+
+tg_chats
+  stable chat catalog
+
+tg_users
+  stable user catalog
+
+tg_messages
+  normalized message rows, including reply/thread metadata
+
+tg_message_entities
+  rich text / caption entities
+
+tg_message_media
+  normalized media assets and storage state
+
+tg_callback_queries
+  callback query catalog
+
+tg_message_reactions
+  reaction history
+
+tg_actions
+  outbound action audit log
+
+tg_poll_schedules
+  persisted poll cadence and filters
+
+tg_poll_runs
+  execution records for manual or scheduled polling
+
+route_executions / handler_executions
+  higher-level automation audit surface
+```
+
+## Browse-friendly queries this supports
+
+```sql
+-- latest chats
+SELECT ref, type, COALESCE(title, username, first_name) AS label, last_seen_at
+FROM tg_chats
+ORDER BY last_seen_at DESC
+LIMIT 50;
+
+-- latest messages in a chat
+SELECT ref, date_ts, COALESCE(text, caption) AS preview
+FROM tg_messages
+WHERE chat_id = ?
+ORDER BY date_ts DESC
+LIMIT 100;
+
+-- media attached to a message
+SELECT ref, media_kind, storage_mode, download_status, local_path
+FROM tg_message_media
+WHERE message_ref = ?
+ORDER BY ordinal ASC;
+
+-- callback queries for a message
+SELECT ref, data, answered, received_at
+FROM tg_callback_queries
+WHERE message_ref = ?
+ORDER BY received_at DESC;
+
+-- actions against a ref
+SELECT ref, action_kind, ok, created_at, error
+FROM tg_actions
+WHERE subject_ref = ?
+ORDER BY created_at DESC;
+```
+
+## Media representation
+
+`tg_message_media` is intentionally separate from `tg_messages` so that:
+
+- one message can expose multiple normalized assets
+- media persistence policy can evolve independently of message browse behavior
+- downloads can be retried or backfilled without rewriting message rows
+
+Key columns:
+
+```text
+telegram_file_id / telegram_file_unique_id
+file_name / mime_type / size_bytes
+width / height / duration_seconds
+storage_mode
+download_status
+local_path
+content_blob
+```

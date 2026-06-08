@@ -1,6 +1,5 @@
 # tests/test_plugin_zrok.py
 from __future__ import annotations
-import subprocess
 from unittest.mock import patch, MagicMock
 from call_baxter.registry import Registry
 from call_baxter.models import ActionInvocation

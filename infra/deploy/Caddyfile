@@ -1,0 +1,34 @@
+{
+    email {$ACME_EMAIL}
+}
+
+{$PUBLIC_DOMAIN} {
+    encode zstd gzip
+
+    @telegramWebhookPath {
+        path {$TELEGRAM_WEBHOOK_PATH}
+        method POST
+    }
+    handle @telegramWebhookPath {
+        @telegramWebhookSecret header X-Telegram-Bot-Api-Secret-Token {$TELEGRAM_WEBHOOK_SECRET}
+        handle @telegramWebhookSecret {
+            rewrite * /v1/webhooks/telegram.update
+            reverse_proxy unix//srv/run/cb.sock {
+                header_up Host {host}
+            }
+        }
+        respond "forbidden" 403
+    }
+
+    @health path /healthz
+    handle @health {
+        rewrite * /v1/health
+        reverse_proxy unix//srv/run/cb.sock {
+            header_up Host {host}
+        }
+    }
+
+    handle {
+        respond "not found" 404
+    }
+}

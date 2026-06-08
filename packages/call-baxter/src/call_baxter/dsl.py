@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .context import ContextFieldSpec, ContextSpec
-from .models import ActionDefinition, EventDefinition, EventEnvelope, IngressDefinition, PollerDefinition
+from .models import ActionDefinition, EventDefinition, IngressDefinition, PollerDefinition
 from .registry import Registry
 
 _VALID_TYPES = {"string", "integer", "number", "boolean", "object", "array", "datetime"}

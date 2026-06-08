@@ -1,0 +1,12 @@
+id: telegram-reply-hello
+enabled: false
+match:
+  source: telegram
+  kind: telegram.message.new
+  attrs:
+    text: hello
+actions:
+  - kind: telegram.send_message
+    args:
+      chat_id: "{{ event.attrs.chat_id }}"
+      text: "hi from call-baxter"

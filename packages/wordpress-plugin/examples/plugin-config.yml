@@ -1,0 +1,18 @@
+plugins:
+  - module: cb_wordpress_plugin.plugin
+    config:
+      base_url: https://example.com
+      username: wp-bot
+      app_password: application-password-here
+      publish_status: draft
+      state_db_path: ./wp-stage.db
+      media_group_wait_seconds: 20
+      status_by_hashtag:
+        "#draft": draft
+        "#publish": publish
+      category_ids_by_hashtag:
+        "#blog": 8
+        "#news": 5
+      sync_tags_from_hashtags: true
+      # Provide a Telegram file gateway from your runtime environment when media mirroring is needed.
+      # telegram_gateway_factory: your.module:build_gateway

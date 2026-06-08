@@ -1,0 +1,22 @@
+plugins:
+  - call_baxter.plugins.system
+  - module: call_baxter.plugins.telegram
+    config:
+      bot_token: ${TGCLI_BOT_TOKEN}
+      api_base: ${TELEGRAM_API_BASE:-https://api.telegram.org}
+      event_source: telegram
+      projection_database_url: /srv/data/tg.db
+      projection_bot_ref: bot:main
+      projection_source: call-baxter
+      projection_media_storage_mode: ${TG_MEDIA_STORAGE_MODE:-file}
+      projection_media_base_dir: /srv/data/tg-media
+rules_dir: /srv/rules.d
+schedules:
+  - name: telegram-default
+    poller: telegram.updates
+    interval_seconds: ${TELEGRAM_POLL_INTERVAL_SECONDS:-60}
+    enabled: ${TELEGRAM_POLL_ENABLED:-false}
+    config:
+      timeout: ${TELEGRAM_POLL_TIMEOUT_SECONDS:-10}
+      limit: ${TELEGRAM_POLL_LIMIT:-100}
+      allowed_updates: ${TELEGRAM_ALLOWED_UPDATES:-message,edited_message,callback_query,message_reaction}

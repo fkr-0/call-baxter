@@ -1,0 +1,9 @@
+id: notify-telegram-callbacks
+enabled: true
+match:
+  source: telegram
+  kind: telegram.callback_query.new
+actions:
+  - kind: log.write
+    args:
+      message: "callback {{ event.attrs.data }} from {{ event.attrs.callback_ref }}"

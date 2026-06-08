@@ -1,0 +1,12 @@
+id: telegram-blog-mirror
+enabled: true
+match:
+  source: telegram
+  kind: telegram.message.new
+actions:
+  - kind: wordpress.mirror_telegram_message
+    args:
+      update: "{{ event.attrs.raw_update }}"
+      required_hashtag: "#blog"
+      state_db_path: ./wp-stage.db
+      media_group_wait_seconds: 20

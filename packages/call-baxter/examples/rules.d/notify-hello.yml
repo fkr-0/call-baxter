@@ -1,0 +1,15 @@
+id: telegram-hello-notify
+enabled: true
+match:
+  source: telegram
+  kind: telegram.message.new
+  attrs:
+    text: hello
+actions:
+  - kind: log.write
+    args:
+      message: "received {{ event.kind }} from chat {{ event.attrs.chat_id }}"
+  - kind: telegram.send_message
+    args:
+      chat_id: 123
+      text: "hello observed: {{ event.attrs.text }}"

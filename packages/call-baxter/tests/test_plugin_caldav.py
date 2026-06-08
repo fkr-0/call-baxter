@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 # tests/test_plugin_caldav.py
 from __future__ import annotations
 import sys
@@ -9,9 +10,7 @@ if CDV_SRC.exists() and str(CDV_SRC) not in sys.path:
 
 from datetime import datetime, timezone, timedelta
 from unittest.mock import MagicMock, patch
-import pytest
 from call_baxter.registry import Registry
-from call_baxter.models import ActionInvocation
 
 
 def _load(config=None):

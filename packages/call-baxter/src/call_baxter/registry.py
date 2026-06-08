@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any, Protocol
+
+from .models import ActionDefinition, ActionInvocation, ActionResult, EventDefinition, EventEnvelope, IngressDefinition, PollerDefinition
+
+
+class RuntimeContext(Protocol):
+    def publish_event(self, event: EventEnvelope) -> Any: ...
+
+
+ActionExecutor = Callable[[ActionInvocation, RuntimeContext], ActionResult]
+IngressHandler = Callable[[dict[str, Any]], list[EventEnvelope]]
+PollerHandler = Callable[[dict[str, Any]], list[EventEnvelope]]
+
+
+class Registry:
+    def __init__(self) -> None:
+        self.event_definitions: dict[str, EventDefinition] = {}
+        self.action_definitions: dict[str, ActionDefinition] = {}
+        self.action_executors: dict[str, ActionExecutor] = {}
+        self.ingress_definitions: dict[str, IngressDefinition] = {}
+        self.ingress_handlers: dict[str, IngressHandler] = {}
+        self.poller_definitions: dict[str, PollerDefinition] = {}
+        self.poller_handlers: dict[str, PollerHandler] = {}
+        self.loaded_plugins: list[str] = []
+
+    def add_event_type(self, definition: EventDefinition) -> None:
+        self.event_definitions[definition.kind] = definition
+
+    def add_action_type(self, definition: ActionDefinition, executor: ActionExecutor | None = None) -> None:
+        self.action_definitions[definition.kind] = definition
+        if executor is not None:
+            self.action_executors[definition.kind] = executor
+
+    def add_ingress(self, definition: IngressDefinition, handler: IngressHandler) -> None:
+        self.ingress_definitions[definition.name] = definition
+        self.ingress_handlers[definition.name] = handler
+
+    def add_poller(self, definition: PollerDefinition, handler: PollerHandler) -> None:
+        self.poller_definitions[definition.name] = definition
+        self.poller_handlers[definition.name] = handler

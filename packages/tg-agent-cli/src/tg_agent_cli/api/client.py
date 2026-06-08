@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from ..errors import TelegramApiError
+
+
+class TelegramBotApi:
+    def __init__(self, bot_token: str, api_base: str = 'https://api.telegram.org', client: httpx.Client | None = None):
+        self.bot_token = bot_token
+        self.api_base = api_base.rstrip('/')
+        self._client = client or httpx.Client(timeout=20.0)
+
+    @property
+    def base_url(self) -> str:
+        return f'{self.api_base}/bot{self.bot_token}'
+
+    @property
+    def file_base_url(self) -> str:
+        return f'{self.api_base}/file/bot{self.bot_token}'
+
+    def _call(self, method: str, payload: dict[str, Any] | None = None) -> dict[str, Any] | list[dict[str, Any]]:
+        response = self._client.post(f'{self.base_url}/{method}', json=payload or {})
+        response.raise_for_status()
+        data = response.json()
+        if not data.get('ok', False):
+            raise TelegramApiError(data.get('description', 'Telegram Bot API returned ok=false'))
+        result = data.get('result')
+        if isinstance(result, (dict, list)):
+            return result
+        return {'result': result}
+
+    def get_me(self) -> dict[str, Any]:
+        result = self._call('getMe')
+        assert isinstance(result, dict)
+        return result
+
+    def get_webhook_info(self) -> dict[str, Any]:
+        result = self._call('getWebhookInfo')
+        assert isinstance(result, dict)
+        return result
+
+    def set_webhook(self, url: str, allowed_updates: list[str] | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {'url': url}
+        if allowed_updates is not None:
+            payload['allowed_updates'] = allowed_updates
+        result = self._call('setWebhook', payload)
+        assert isinstance(result, dict)
+        return result
+
+    def delete_webhook(self, drop_pending_updates: bool = False) -> dict[str, Any]:
+        result = self._call('deleteWebhook', {'drop_pending_updates': drop_pending_updates})
+        assert isinstance(result, dict)
+        return result
+
+    def get_updates(
+        self,
+        *,
+        offset: int | None = None,
+        limit: int = 100,
+        timeout: int = 0,
+        allowed_updates: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        payload: dict[str, Any] = {'limit': limit, 'timeout': timeout}
+        if offset is not None:
+            payload['offset'] = offset
+        if allowed_updates is not None:
+            payload['allowed_updates'] = allowed_updates
+        result = self._call('getUpdates', payload)
+        assert isinstance(result, list)
+        return result
+
+    def send_message(self, chat_id: int, text: str, reply_to_message_id: int | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {'chat_id': chat_id, 'text': text}
+        if reply_to_message_id is not None:
+            payload['reply_parameters'] = {'message_id': reply_to_message_id}
+        result = self._call('sendMessage', payload)
+        assert isinstance(result, dict)
+        return result
+
+    def send_photo(self, chat_id: int, photo: bytes, filename: str, caption: str | None = None) -> dict[str, Any]:
+        files = {'photo': (filename, photo)}
+        data: dict[str, Any] = {'chat_id': str(chat_id)}
+        if caption:
+            data['caption'] = caption
+        response = self._client.post(f'{self.base_url}/sendPhoto', data=data, files=files)
+        response.raise_for_status()
+        payload = response.json()
+        if not payload.get('ok', False):
+            raise TelegramApiError(payload.get('description', 'Telegram Bot API returned ok=false'))
+        result = payload.get('result')
+        return result if isinstance(result, dict) else {'result': result}
+
+    def send_document(self, chat_id: int, document: bytes, filename: str, caption: str | None = None) -> dict[str, Any]:
+        files = {'document': (filename, document)}
+        data: dict[str, Any] = {'chat_id': str(chat_id)}
+        if caption:
+            data['caption'] = caption
+        response = self._client.post(f'{self.base_url}/sendDocument', data=data, files=files)
+        response.raise_for_status()
+        payload = response.json()
+        if not payload.get('ok', False):
+            raise TelegramApiError(payload.get('description', 'Telegram Bot API returned ok=false'))
+        result = payload.get('result')
+        return result if isinstance(result, dict) else {'result': result}
+
+    def set_message_reaction(self, chat_id: int, message_id: int, emoji: str, is_big: bool = False) -> dict[str, Any]:
+        result = self._call(
+            'setMessageReaction',
+            {
+                'chat_id': chat_id,
+                'message_id': message_id,
+                'reaction': [{'type': 'emoji', 'emoji': emoji}],
+                'is_big': is_big,
+            },
+        )
+        assert isinstance(result, dict)
+        return result
+
+    def answer_callback_query(self, callback_query_id: str, text: str | None = None, show_alert: bool = False) -> dict[str, Any]:
+        payload: dict[str, Any] = {'callback_query_id': callback_query_id, 'show_alert': show_alert}
+        if text:
+            payload['text'] = text
+        result = self._call('answerCallbackQuery', payload)
+        assert isinstance(result, dict)
+        return result
+
+    def delete_message(self, chat_id: int, message_id: int) -> dict[str, Any]:
+        result = self._call('deleteMessage', {'chat_id': chat_id, 'message_id': message_id})
+        assert isinstance(result, dict)
+        return result
+
+    def pin_chat_message(self, chat_id: int, message_id: int, disable_notification: bool = False) -> dict[str, Any]:
+        result = self._call(
+            'pinChatMessage',
+            {'chat_id': chat_id, 'message_id': message_id, 'disable_notification': disable_notification},
+        )
+        assert isinstance(result, dict)
+        return result
+
+    def unpin_chat_message(self, chat_id: int, message_id: int) -> dict[str, Any]:
+        result = self._call('unpinChatMessage', {'chat_id': chat_id, 'message_id': message_id})
+        assert isinstance(result, dict)
+        return result
+
+    def get_file(self, file_id: str) -> dict[str, Any]:
+        result = self._call('getFile', {'file_id': file_id})
+        assert isinstance(result, dict)
+        return result
+
+    def download_file_bytes(self, file_path: str) -> bytes:
+        response = self._client.get(f'{self.file_base_url}/{file_path.lstrip("/")}')
+        response.raise_for_status()
+        return response.content
+
+    def download_file_to_path(self, file_path: str, target: Path) -> Path:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(self.download_file_bytes(file_path))
+        return target

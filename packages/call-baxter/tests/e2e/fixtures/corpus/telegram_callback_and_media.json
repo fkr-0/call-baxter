@@ -1,0 +1,56 @@
+{
+  "name": "telegram_callback_and_media",
+  "description": "callback plus media should persist callback and media projection rows",
+  "config": {
+    "telegram": {
+      "enabled": true
+    }
+  },
+  "steps": [
+    {
+      "kind": "ingress",
+      "name": "telegram.update",
+      "payload": {
+        "update_id": 31002,
+        "callback_query": {
+          "id": "cbq-1",
+          "chat_instance": "ci-1",
+          "data": "approve",
+          "from": {
+            "id": 42,
+            "is_bot": false,
+            "first_name": "Alice",
+            "username": "alice"
+          },
+          "message": {
+            "message_id": 9002,
+            "date": 1710000001,
+            "chat": {
+              "id": -1001234567890,
+              "type": "supergroup",
+              "title": "Ops"
+            },
+            "document": {
+              "file_id": "doc-1",
+              "file_unique_id": "uniq-doc-1",
+              "file_name": "diagram.pdf",
+              "mime_type": "application/pdf",
+              "file_size": 128
+            }
+          }
+        }
+      }
+    }
+  ],
+  "assertions": {
+    "event_kinds_present": [
+      "telegram.callback_query.new",
+      "telegram.media.present"
+    ],
+    "projection_min_counts": {
+      "messages": 1,
+      "callbacks": 1,
+      "media": 1
+    }
+  }
+}

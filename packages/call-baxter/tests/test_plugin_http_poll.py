@@ -1,6 +1,5 @@
 # tests/test_plugin_http_poll.py
 from __future__ import annotations
-import pytest
 from unittest.mock import MagicMock, patch
 from call_baxter.registry import Registry
 from call_baxter.models import ActionInvocation

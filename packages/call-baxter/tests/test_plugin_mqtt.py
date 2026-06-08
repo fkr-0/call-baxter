@@ -1,8 +1,5 @@
 # tests/test_plugin_mqtt.py
 from __future__ import annotations
-import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
-import pytest
 from call_baxter.registry import Registry
 from call_baxter.models import ActionInvocation
 

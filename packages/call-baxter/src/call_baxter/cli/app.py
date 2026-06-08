@@ -5,7 +5,6 @@ import json
 from contextlib import redirect_stdout
 from contextvars import ContextVar
 from datetime import datetime, timezone
-from logging import error
 from typing import Any
 import dotenv
 from pydantic import BaseModel, Field
