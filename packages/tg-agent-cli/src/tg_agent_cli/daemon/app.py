@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 from typing import Any
 
 import uvicorn
@@ -9,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from ..api.client import TelegramBotApi
 from ..config import AppSettings
-from ..ingest.normalize import MediaPolicy, ingest_update
+from ..ingest.normalize import MediaPolicy, ingest_update, normalize_storage_mode
 from ..services.actions import ActionQueryService, ActionService
 from ..services.callbacks import CallbackQueryService
 from ..services.media import MediaQueryService
@@ -103,8 +104,8 @@ def create_app(
     db = Database(base_settings.database_url)
     db.init_schema()
     media_policy = MediaPolicy(
-        storage_mode=(media_storage_mode or base_settings.media.storage_mode),
-        base_dir=(media_base_dir or base_settings.media.base_dir),
+        storage_mode=normalize_storage_mode(media_storage_mode or base_settings.media.storage_mode),
+        base_dir=Path(media_base_dir or base_settings.media.base_dir),
     )
     hooks = HookRegistry()
     app = FastAPI(title='tg-agent-cli-daemon', version='0.2.0')

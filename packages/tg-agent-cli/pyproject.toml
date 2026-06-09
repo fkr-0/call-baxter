@@ -24,6 +24,7 @@ dev = [
   "pytest-cov>=6.0.0",
   "ruff>=0.11.0",
   "mypy>=1.15.0",
+  "types-PyYAML>=6.0.12",
 ]
 
 [project.scripts]
@@ -36,6 +37,7 @@ addopts = "-ra"
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+extend-exclude = ["src/tg_agent_cli/api/generated"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -43,3 +45,4 @@ strict = false
 warn_unused_ignores = true
 warn_redundant_casts = true
 warn_unreachable = true
+exclude = "src/tg_agent_cli/api/generated"

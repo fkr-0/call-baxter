@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
-from typing import Any
 
 from ..api.client import TelegramBotApi
 from ..domain.models import PollHookEvent, PollRunRecord, PollScheduleRecord

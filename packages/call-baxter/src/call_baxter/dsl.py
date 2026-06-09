@@ -4,13 +4,13 @@ from __future__ import annotations
 import functools
 import inspect
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
-from .context import ContextFieldSpec, ContextSpec
+from .context import ContextFieldSpec, ContextSpec, PrimitiveType
 from .models import ActionDefinition, EventDefinition, IngressDefinition, PollerDefinition
 from .registry import Registry
 
-_VALID_TYPES = {"string", "integer", "number", "boolean", "object", "array", "datetime"}
+_VALID_TYPES: set[PrimitiveType] = {"string", "integer", "number", "boolean", "object", "array", "datetime"}
 
 
 def _parse_fields(spec: dict[str, str]) -> ContextSpec:
@@ -29,7 +29,8 @@ def _parse_fields(spec: dict[str, str]) -> ContextSpec:
                 f"field {name!r}: unknown type {type_str!r}. "
                 f"Valid types: {', '.join(sorted(_VALID_TYPES))}"
             )
-        field = ContextFieldSpec(name=name, type=type_str, description=name.replace("_", " "))
+        field_type = cast(PrimitiveType, type_str)
+        field = ContextFieldSpec(name=name, type=field_type, description=name.replace("_", " "))
         if is_optional:
             optional.append(field)
         else:
@@ -123,15 +124,15 @@ class PluginBuilder:
     def register_all(self, registry: Registry, config: dict[str, Any] | None = None) -> None:
         """Wire all collected pieces into *registry* with the given config."""
         cfg = config or {}
-        for defn, _ in self._events:
-            registry.add_event_type(defn)
-        for defn, fn in self._actions:
+        for event_defn, _ in self._events:
+            registry.add_event_type(event_defn)
+        for action_defn, fn in self._actions:
             executor = _maybe_inject_config(fn, cfg)
-            registry.add_action_type(defn, executor=executor)
-        for defn, fn in self._pollers:
-            registry.add_poller(defn, fn)
-        for defn, fn in self._ingress:
-            registry.add_ingress(defn, fn)
+            registry.add_action_type(action_defn, executor=executor)
+        for poller_defn, fn in self._pollers:
+            registry.add_poller(poller_defn, fn)
+        for ingress_defn, fn in self._ingress:
+            registry.add_ingress(ingress_defn, fn)
 
 
 def _maybe_inject_config(fn: Callable, config: dict[str, Any]) -> Callable:

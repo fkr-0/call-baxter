@@ -310,9 +310,9 @@ def _build_api(config: dict[str, Any]):
     bot_token = config.get('bot_token')
     if not bot_token:
         raise ValueError('telegram plugin needs bot_token or api_factory for live actions/polling')
-    from tg_agent_cli.api.client import TelegramBotApi
-
-    return TelegramBotApi(str(bot_token), str(config.get('api_base', 'https://api.telegram.org')))
+    client_module = importlib.import_module('tg_agent_cli.api.client')
+    telegram_bot_api = client_module.TelegramBotApi
+    return telegram_bot_api(str(bot_token), str(config.get('api_base', 'https://api.telegram.org')))
 
 
 def _load_symbol(path: str):

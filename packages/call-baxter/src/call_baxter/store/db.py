@@ -34,7 +34,7 @@ class Database:
     def execute(self, sql: str, params: tuple[Any, ...] = ()) -> int:
         with self.connect() as conn:
             cur = conn.execute(sql, params)
-            return int(cur.lastrowid)
+            return int(cur.lastrowid) if cur.lastrowid is not None else 0
 
     def query_all(self, sql: str, params: tuple[Any, ...] = ()) -> list[sqlite3.Row]:
         with self.connect() as conn:

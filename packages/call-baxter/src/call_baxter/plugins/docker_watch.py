@@ -57,8 +57,12 @@ def poll_containers(config: dict[str, Any]) -> list[EventEnvelope]:
 
     current: dict[str, tuple[str, bool]] = {}
     for c in containers:
+        name = c.name or c.id
+        if name is None:
+            continue
+        container_id = c.id or name
         running = bool(c.attrs.get("State", {}).get("Running", False))
-        current[c.name] = (c.id, running)
+        current[name] = (container_id, running)
 
     for name, (cid, running) in current.items():
         prev = state.get(name)

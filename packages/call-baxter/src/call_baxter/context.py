@@ -61,4 +61,3 @@ def _matches_type(value: Any, type_name: PrimitiveType) -> bool:
             except ValueError:
                 return False
         return False
-    return False

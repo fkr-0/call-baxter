@@ -3,21 +3,17 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, is_dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
-try:
-    import yaml
-except Exception:  # pragma: no cover
-    yaml = None
-
+import yaml
 from pydantic import BaseModel
 
 
 def _normalize(value: Any) -> Any:
     if isinstance(value, BaseModel):
         return value.model_dump(mode='json')
-    if is_dataclass(value):
-        return asdict(value)
+    if is_dataclass(value) and not isinstance(value, type):
+        return asdict(cast(Any, value))
     if isinstance(value, datetime):
         return value.isoformat()
     if isinstance(value, list):
@@ -32,8 +28,6 @@ def render_json(value: Any) -> str:
 
 
 def render_yaml(value: Any) -> str:
-    if yaml is None:  # pragma: no cover
-        raise RuntimeError('PyYAML is not installed')
     return yaml.safe_dump(_normalize(value), allow_unicode=True, sort_keys=False)
 
 

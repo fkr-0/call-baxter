@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Literal
 
 from ..api.client import TelegramBotApi
 from ..domain.models import BotIdentity, BotStatus, WebhookStatus
@@ -31,7 +32,7 @@ class StatusService:
             'poll_schedules': self.db.table_count('tg_poll_schedules'),
             'poll_runs': self.db.table_count('tg_poll_runs'),
         }
-        mode = 'idle'
+        mode: Literal['webhook', 'polling', 'idle'] = 'idle'
         me = None
         webhook = None
         if live and self.api is not None:

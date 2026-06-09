@@ -27,11 +27,22 @@ MESSAGE_KEYS = (
     'edited_business_message',
 )
 MEDIA_KEYS = ('photo', 'video', 'document', 'audio', 'voice', 'sticker', 'animation')
+StorageMode = Literal['skip', 'file', 'blob']
+
+
+def normalize_storage_mode(value: str) -> StorageMode:
+    if value == 'skip':
+        return 'skip'
+    if value == 'file':
+        return 'file'
+    if value == 'blob':
+        return 'blob'
+    raise ValueError(f"unsupported media storage mode: {value}")
 
 
 @dataclass(frozen=True)
 class MediaPolicy:
-    storage_mode: Literal['skip', 'file', 'blob'] = 'file'
+    storage_mode: StorageMode = 'file'
     base_dir: Path | None = None
 
     def resolved_base_dir(self) -> Path | None:
@@ -554,8 +565,9 @@ def ingest_update(
             actor_user_id = actor['id']
         else:
             actor_user_id = None
-        if isinstance(chat, dict):
-            _upsert_chat(db, chat, now)
+        if not isinstance(chat, dict) or 'id' not in chat or 'message_id' not in reaction:
+            return ref
+        _upsert_chat(db, chat, now)
         message_ref = make_message_ref(chat['id'], reaction['message_id'])
         db.execute(
             """

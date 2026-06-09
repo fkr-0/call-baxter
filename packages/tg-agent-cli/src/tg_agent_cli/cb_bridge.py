@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .api.client import TelegramBotApi
-from .ingest.normalize import MEDIA_KEYS, MESSAGE_KEYS, MediaPolicy, _extract_media_items, ingest_update
-from .refs import make_callback_ref, make_chat_ref, make_message_ref, make_update_ref
+from .ingest.normalize import MESSAGE_KEYS, MediaPolicy, _extract_media_items, ingest_update, normalize_storage_mode
+from .refs import make_callback_ref, make_chat_ref, make_message_ref
 from .store.db import Database
 
 
@@ -47,7 +46,6 @@ def detect_update_type(update: dict[str, Any]) -> str:
 
 
 def build_cb_events(update: dict[str, Any], *, source: str = 'telegram') -> list[dict[str, Any]]:
-    update_type = detect_update_type(update)
     update_id = update.get('update_id', 0)
     events: list[dict[str, Any]] = []
 
@@ -156,8 +154,9 @@ def _message_attrs(update: dict[str, Any], message: dict[str, Any], chat: dict[s
     }
     if message.get('caption') is not None:
         attrs['caption'] = str(message.get('caption'))
-    if sender.get('id') is not None:
-        attrs['from_user_id'] = int(sender.get('id'))
+    sender_id = sender.get('id')
+    if sender_id is not None:
+        attrs['from_user_id'] = int(sender_id)
     return attrs
 
 
@@ -175,7 +174,10 @@ def persist_update_to_projection(
 ) -> str:
     db = Database(database_url)
     db.init_schema()
-    media_policy = MediaPolicy(storage_mode=media_storage_mode, base_dir=Path(media_base_dir) if media_base_dir else None)
+    media_policy = MediaPolicy(
+        storage_mode=normalize_storage_mode(media_storage_mode),
+        base_dir=Path(media_base_dir) if media_base_dir else None,
+    )
     live_api = api
     if live_api is None and bot_token:
         live_api = TelegramBotApi(bot_token, api_base)

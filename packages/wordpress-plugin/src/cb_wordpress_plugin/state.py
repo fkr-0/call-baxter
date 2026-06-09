@@ -47,7 +47,8 @@ class PublicationStateStore:
                 (publication_key,),
             ).fetchone()
             state = json.loads(row['state_json']) if row is not None else {'publication_key': publication_key, 'parts': []}
-            parts = [part for part in state['parts'] if _message_id(part) != _message_id(payload)]
+            raw_parts = state.get('parts', [])
+            parts = [part for part in raw_parts if isinstance(part, dict) and _message_id(part) != _message_id(payload)]
             parts.append(payload)
             parts.sort(key=lambda item: (_message_date(item), _message_id(item)))
             state['parts'] = parts

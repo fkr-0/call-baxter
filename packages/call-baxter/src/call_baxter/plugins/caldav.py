@@ -1,6 +1,7 @@
 # src/call_baxter/plugins/caldav.py
 from __future__ import annotations
 
+import importlib
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -28,7 +29,7 @@ def _(): pass  # noqa: F811
 @plugin.poller("caldav.agenda",
                description="Poll CalDAV for upcoming and soon-starting events")
 def poll_agenda(config: dict[str, Any]) -> list[EventEnvelope]:
-    import caldav
+    caldav = importlib.import_module("caldav")
     url = str(config["url"])
     username = str(config["username"])
     password = str(config["password"])
@@ -91,7 +92,7 @@ def poll_agenda(config: dict[str, Any]) -> list[EventEnvelope]:
                expects={"summary": "string", "start": "datetime", "end": "datetime",
                         "calendar?": "string"})
 def add_event(plugin_config: dict, action: ActionInvocation, _runtime) -> ActionResult:
-    import caldav
+    caldav = importlib.import_module("caldav")
     args = action.args
     url, username, password = _creds(plugin_config)
     with caldav.DAVClient(url=url, username=username, password=password) as client:
@@ -110,7 +111,7 @@ def add_event(plugin_config: dict, action: ActionInvocation, _runtime) -> Action
                description="Create a new todo/task via CalDAV",
                expects={"summary": "string", "due": "datetime", "calendar?": "string"})
 def add_todo(plugin_config: dict, action: ActionInvocation, _runtime) -> ActionResult:
-    import caldav
+    caldav = importlib.import_module("caldav")
     args = action.args
     url, username, password = _creds(plugin_config)
     with caldav.DAVClient(url=url, username=username, password=password) as client:
@@ -128,7 +129,7 @@ def add_todo(plugin_config: dict, action: ActionInvocation, _runtime) -> ActionR
                description="Mark a CalDAV todo as completed by UID",
                expects={"uid": "string", "calendar?": "string"})
 def complete_todo(plugin_config: dict, action: ActionInvocation, _runtime) -> ActionResult:
-    import caldav
+    caldav = importlib.import_module("caldav")
     args = action.args
     url, username, password = _creds(plugin_config)
     with caldav.DAVClient(url=url, username=username, password=password) as client:

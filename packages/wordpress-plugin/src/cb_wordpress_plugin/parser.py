@@ -260,7 +260,8 @@ def _wrap_html_paragraphs(rendered_html: str) -> str:
     paragraphs = stripped.split('\n\n')
     wrapped: list[str] = []
     for para in paragraphs:
-        wrapped.append(f"<p>{para.replace('\n', '<br>')}</p>")
+        para_html = para.replace('\n', '<br>')
+        wrapped.append(f"<p>{para_html}</p>")
     return ''.join(wrapped)
 
 def _entity_tags(entity: dict[str, Any], text: str) -> tuple[str | None, str | None]:
