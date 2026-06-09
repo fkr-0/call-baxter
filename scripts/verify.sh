@@ -21,6 +21,12 @@ run_pkg_mypy() {
   (cd "${ROOT}/packages/${pkg}" && uv run --extra dev python -m mypy src)
 }
 
+run_pkg_build() {
+  local pkg="$1"
+  echo "== build: ${pkg} =="
+  (cd "${ROOT}/packages/${pkg}" && rm -rf dist && uv build --sdist --wheel)
+}
+
 run_pkg_tests call-baxter
 run_pkg_tests tg-agent-cli
 run_pkg_tests wordpress-plugin
@@ -33,8 +39,15 @@ run_pkg_mypy call-baxter
 run_pkg_mypy tg-agent-cli
 run_pkg_mypy wordpress-plugin
 
+run_pkg_build call-baxter
+run_pkg_build tg-agent-cli
+run_pkg_build wordpress-plugin
+
 echo "== compose config =="
 (cd "${ROOT}/infra" && docker compose --env-file .env.example config >/dev/null)
+
+echo "== docker hardening =="
+"${ROOT}/scripts/verify-docker-hardening.sh"
 
 echo "== local env files ignored =="
 (cd "${ROOT}" && git check-ignore wordpress.env .venv-e2e >/dev/null)

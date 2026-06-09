@@ -22,6 +22,8 @@ def _build_runtime_for_scenario(tmp_path: Path, scenario: dict[str, Any]) -> tup
     config_path = tmp_path / "config.yml"
     rules_dir = tmp_path / "rules.d"
     rules_dir.mkdir()
+    for index, rule in enumerate(scenario.get("rules", []), start=1):
+        (rules_dir / f"scenario-{index:02d}.yml").write_text(json.dumps(rule), encoding="utf-8")
     lines = ["plugins:", "  - call_baxter.plugins.system"]
     if scenario.get("config", {}).get("telegram", {}).get("enabled", False):
         lines.extend(
@@ -70,6 +72,20 @@ def test_replay_corpus_scenario(tmp_path: Path, scenario_path: Path) -> None:
         counts = projection_counts(tg_db)
         for key, minimum in min_counts.items():
             assert counts[key] >= int(minimum)
+
+    expected_actions = assertions.get("action_results", [])
+    if isinstance(expected_actions, list):
+        actions = runtime.list_actions()
+        for expected in expected_actions:
+            assert isinstance(expected, dict)
+            matches = [
+                action
+                for action in actions
+                if action["kind"] == expected.get("kind")
+                and action["status"] == expected.get("status")
+                and all(action["args"].get(key) == value for key, value in expected.get("args", {}).items())
+            ]
+            assert matches, f"missing action result matching {expected!r}; got {actions!r}"
 
     idempotency = assertions.get("idempotency")
     if isinstance(idempotency, dict):
