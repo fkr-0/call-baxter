@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from fnmatch import fnmatch
+from threading import RLock
 from typing import Any
 
 from .config import RuntimeFileConfig
@@ -31,23 +32,39 @@ class RuntimeApp:
     registry: Registry
     rules: list[RuleSpec]
     mode: str = 'local'
+    _state_lock: RLock = field(default_factory=RLock, init=False, repr=False)
+    _executor: ThreadPoolExecutor | None = field(default=None, init=False, repr=False)
 
     def reload(self) -> dict[str, Any]:
-        self.registry = Registry()
+        new_registry = Registry()
         load_plugins(
-            self.registry,
+            new_registry,
             self.config.normalized_plugins(),
             discover_entry_points=self.config.discover_entry_points,
             entry_point_groups=self.config.entry_point_groups,
         )
-        self.rules, result = load_rules(Path(self.config.rules_dir))
+        new_rules, result = load_rules(Path(self.config.rules_dir))
+        with self._state_lock:
+            self.registry = new_registry
+            self.rules = new_rules
         self.sync_schedules()
-        return {'plugins': self.registry.loaded_plugins, 'rules': result.model_dump()}
+        return {'plugins': new_registry.loaded_plugins, 'rules': result.model_dump()}
+
+    def _snapshot(self) -> tuple[Registry, list[RuleSpec]]:
+        with self._state_lock:
+            return self.registry, list(self.rules)
+
+    def _parallel_executor(self) -> ThreadPoolExecutor:
+        with self._state_lock:
+            if self._executor is None:
+                self._executor = ThreadPoolExecutor()
+            return self._executor
 
     def health(self) -> HealthStatus:
+        registry, rules = self._snapshot()
         return HealthStatus(
-            plugin_count=len(self.registry.loaded_plugins),
-            rule_count=len(self.rules),
+            plugin_count=len(registry.loaded_plugins),
+            rule_count=len(rules),
             event_count=self.db.table_count('events'),
             action_count=self.db.table_count('actions'),
             schedule_count=self.db.table_count('schedules'),
@@ -55,7 +72,8 @@ class RuntimeApp:
         )
 
     def publish_event(self, event: EventEnvelope) -> PublishResult:
-        definition = self.registry.event_definitions.get(event.kind)
+        registry, rules = self._snapshot()
+        definition = registry.event_definitions.get(event.kind)
         if definition is None:
             raise KeyError(f'unknown event kind: {event.kind}')
         errors = _validate_payload(definition.yields, event.attrs)
@@ -73,24 +91,24 @@ class RuntimeApp:
         )
         matched_rule_ids: list[str] = []
         action_refs: list[str] = []
-        for rule in self.rules:
+        for rule in rules:
             if not _matches(rule, event):
                 continue
             matched_rule_ids.append(rule.id)
             if rule.execution_mode == 'parallel' and len(rule.actions) > 1:
-                with ThreadPoolExecutor(max_workers=len(rule.actions)) as pool:
-                    futures = [pool.submit(self._run_action_chain, action, event) for action in rule.actions]
-                    for fut in futures:
-                        try:
-                            refs, ok = fut.result()
-                        except Exception:
-                            refs, ok = [], False
-                        action_refs.extend(refs)
-                        if not ok and rule.stop_on_error:
-                            break
+                pool = self._parallel_executor()
+                futures = [pool.submit(self._run_action_chain, action, event, registry) for action in rule.actions]
+                for fut in futures:
+                    try:
+                        refs, ok = fut.result()
+                    except Exception:
+                        refs, ok = [], False
+                    action_refs.extend(refs)
+                    if not ok and rule.stop_on_error:
+                        break
             else:
                 for action in rule.actions:
-                    refs, ok = self._run_action_chain(action, event)
+                    refs, ok = self._run_action_chain(action, event, registry)
                     action_refs.extend(refs)
                     if not ok and rule.stop_on_error:
                         break
@@ -98,26 +116,30 @@ class RuntimeApp:
                 break
         return PublishResult(event_ref=event_ref, matched_rule_ids=matched_rule_ids, action_refs=action_refs)
 
-    def _run_action_chain(self, action: ActionInvocation, event: EventEnvelope) -> tuple[list[str], bool]:
+    def _run_action_chain(self, action: ActionInvocation, event: EventEnvelope, registry: Registry) -> tuple[list[str], bool]:
         refs: list[str] = []
         rendered = action.model_copy(update={'args': render_payload(action.args, event)})
-        action_ref, result = self.execute_action(rendered, event=event)
+        action_ref, result = self._execute_action(rendered, event=event, registry=registry)
         refs.append(action_ref)
         for follow_up in (rendered.on_success if result.ok else rendered.on_error):
             follow_rendered = follow_up.model_copy(update={'args': render_payload(follow_up.args, event, result)})
-            follow_ref, _ = self.execute_action(follow_rendered, event=event)
+            follow_ref, _ = self._execute_action(follow_rendered, event=event, registry=registry)
             refs.append(follow_ref)
         return refs, result.ok
 
     def execute_action(self, action: ActionInvocation, event: EventEnvelope | None = None) -> tuple[str, ActionResult]:
-        definition = self.registry.action_definitions.get(action.kind)
+        registry, _ = self._snapshot()
+        return self._execute_action(action, event=event, registry=registry)
+
+    def _execute_action(self, action: ActionInvocation, event: EventEnvelope | None, registry: Registry) -> tuple[str, ActionResult]:
+        definition = registry.action_definitions.get(action.kind)
         if definition is None:
             raise KeyError(f'unknown action kind: {action.kind}')
         errors = _validate_payload(definition.expects, action.args)
         if errors:
             raise ValueError('; '.join(errors))
         action_ref = self.db.record_action(action.kind, action.subject_ref or (event.subject_ref if event else None), action.args)
-        executor = self.registry.action_executors.get(action.kind)
+        executor = registry.action_executors.get(action.kind)
         if executor is None:
             result = ActionResult(ok=True, code='dry-run', message='no executor registered', outputs={'action_ref': action_ref})
         else:
@@ -126,7 +148,8 @@ class RuntimeApp:
         return action_ref, result
 
     def run_ingress(self, name: str, payload: dict[str, Any]) -> IngressResult:
-        handler = self.registry.ingress_handlers.get(name)
+        registry, _ = self._snapshot()
+        handler = registry.ingress_handlers.get(name)
         if handler is None:
             raise KeyError(f'unknown ingress: {name}')
         refs: list[str] = []
@@ -138,7 +161,8 @@ class RuntimeApp:
         return IngressResult(ingress_name=name, emitted_refs=refs)
 
     def run_poller(self, name: str, config: dict[str, Any] | None = None) -> PollerRunResult:
-        handler = self.registry.poller_handlers.get(name)
+        registry, _ = self._snapshot()
+        handler = registry.poller_handlers.get(name)
         if handler is None:
             raise KeyError(f'unknown poller: {name}')
         refs: list[str] = []
@@ -174,32 +198,38 @@ class RuntimeApp:
         return self.db.list_actions(kind=kind)
 
     def list_rules(self) -> list[dict[str, Any]]:
-        return [rule.model_dump() for rule in self.rules]
+        _, rules = self._snapshot()
+        return [rule.model_dump() for rule in rules]
 
     def list_plugins(self) -> list[str]:
-        return self.registry.loaded_plugins
+        registry, _ = self._snapshot()
+        return list(registry.loaded_plugins)
 
     def list_pollers(self) -> list[dict[str, Any]]:
-        return [definition.model_dump() for definition in self.registry.poller_definitions.values()]
+        registry, _ = self._snapshot()
+        return [definition.model_dump() for definition in registry.poller_definitions.values()]
 
     def list_ingress(self) -> list[dict[str, Any]]:
-        return [definition.model_dump() for definition in self.registry.ingress_definitions.values()]
+        registry, _ = self._snapshot()
+        return [definition.model_dump() for definition in registry.ingress_definitions.values()]
 
     def event_context(self, kind: str | None = None) -> list[dict[str, Any]] | dict[str, Any]:
+        registry, _ = self._snapshot()
         if kind is not None:
-            definition = self.registry.event_definitions.get(kind)
+            definition = registry.event_definitions.get(kind)
             if definition is None:
                 raise KeyError(f'unknown event kind: {kind}')
             return definition.model_dump()
-        return [definition.model_dump() for definition in self.registry.event_definitions.values()]
+        return [definition.model_dump() for definition in registry.event_definitions.values()]
 
     def action_context(self, kind: str | None = None) -> list[dict[str, Any]] | dict[str, Any]:
+        registry, _ = self._snapshot()
         if kind is not None:
-            definition = self.registry.action_definitions.get(kind)
+            definition = registry.action_definitions.get(kind)
             if definition is None:
                 raise KeyError(f'unknown action kind: {kind}')
             return definition.model_dump()
-        return [definition.model_dump() for definition in self.registry.action_definitions.values()]
+        return [definition.model_dump() for definition in registry.action_definitions.values()]
 
 
 def build_runtime(config: RuntimeFileConfig, database_url: str | Path, mode: str = 'local') -> RuntimeApp:
