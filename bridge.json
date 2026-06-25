@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "name": "call-baxter",
+  "description": "Root verification commands for the call-baxter monorepo",
+  "commands": {
+    "verify": {
+      "run": [
+        "bash",
+        "-lc",
+        "./scripts/verify.sh"
+      ],
+      "description": "Run full verified gate",
+      "timeoutMs": 240000,
+      "category": "test"
+    },
+    "test-call-baxter": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/call-baxter && uv run --extra dev python -m pytest -q"
+      ],
+      "description": "Run call-baxter tests",
+      "timeoutMs": 120000,
+      "category": "test"
+    },
+    "test-tg-agent-cli": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/tg-agent-cli && uv run --extra dev python -m pytest -q"
+      ],
+      "description": "Run tg-agent-cli tests",
+      "timeoutMs": 120000,
+      "category": "test"
+    },
+    "test-wordpress-plugin": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/wordpress-plugin && uv run --extra dev python -m pytest -q"
+      ],
+      "description": "Run wordpress-plugin tests",
+      "timeoutMs": 120000,
+      "category": "test"
+    },
+    "lint-call-baxter": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/call-baxter && uv run --extra dev ruff check ."
+      ],
+      "description": "Run call-baxter ruff",
+      "timeoutMs": 120000,
+      "category": "lint"
+    },
+    "lint-tg-agent-cli": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/tg-agent-cli && uv run --extra dev ruff check ."
+      ],
+      "description": "Run tg-agent-cli ruff",
+      "timeoutMs": 120000,
+      "category": "lint"
+    },
+    "lint-wordpress-plugin": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/wordpress-plugin && uv run --extra dev ruff check ."
+      ],
+      "description": "Run wordpress-plugin ruff",
+      "timeoutMs": 120000,
+      "category": "lint"
+    },
+    "typecheck-call-baxter": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/call-baxter && uv run --extra dev python -m mypy src"
+      ],
+      "description": "Run call-baxter mypy",
+      "timeoutMs": 120000,
+      "category": "lint"
+    },
+    "typecheck-tg-agent-cli": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/tg-agent-cli && uv run --extra dev python -m mypy src"
+      ],
+      "description": "Run tg-agent-cli mypy",
+      "timeoutMs": 120000,
+      "category": "lint"
+    },
+    "typecheck-wordpress-plugin": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/wordpress-plugin && uv run --extra dev python -m mypy src"
+      ],
+      "description": "Run wordpress-plugin mypy",
+      "timeoutMs": 120000,
+      "category": "lint"
+    },
+    "build-call-baxter": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/call-baxter && rm -rf dist && uv build --sdist --wheel"
+      ],
+      "description": "Build call-baxter package",
+      "timeoutMs": 120000,
+      "category": "build"
+    },
+    "build-tg-agent-cli": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/tg-agent-cli && rm -rf dist && uv build --sdist --wheel"
+      ],
+      "description": "Build tg-agent-cli package",
+      "timeoutMs": 120000,
+      "category": "build"
+    },
+    "build-wordpress-plugin": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/wordpress-plugin && rm -rf dist && uv build --sdist --wheel"
+      ],
+      "description": "Build wordpress-plugin package",
+      "timeoutMs": 120000,
+      "category": "build"
+    },
+    "compose-config": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd infra && docker compose --env-file .env.example config"
+      ],
+      "description": "Validate Compose config",
+      "timeoutMs": 60000,
+      "category": "custom"
+    },
+    "docker-hardening": {
+      "run": [
+        "bash",
+        "-lc",
+        "./scripts/verify-docker-hardening.sh"
+      ],
+      "description": "Check Docker hardening invariants",
+      "timeoutMs": 60000,
+      "category": "custom"
+    },
+    "smoke-container": {
+      "run": [
+        "bash",
+        "-lc",
+        "./scripts/smoke-container.sh"
+      ],
+      "description": "Build and smoke-test the call-baxter container over UDS",
+      "category": "custom",
+      "timeoutMs": 240000
+    }
+  }
+}

@@ -30,6 +30,16 @@ Telegram webhook or poll
   -> tg-agent-cli operates directly on tg.db for browse/operator commands
 ```
 
+## Quickstart from monorepo root
+
+Run the canonical verification gate before changing or releasing the repository:
+
+```bash
+./scripts/verify.sh
+```
+
+This root gate runs all package tests, ruff, mypy, package builds, Compose validation, Docker hardening checks, repository hygiene checks, and documentation command checks.
+
 ## Deploy from monorepo root
 
 ```bash
@@ -53,3 +63,10 @@ uvx --with mkdocs-material mkdocs serve
 - `.github/workflows/ci.yml` runs package tests, linting, type checks, package builds, docs build, and the existing full `scripts/verify.sh` gate.
 - `.github/workflows/docs.yml` deploys the MkDocs site to GitHub Pages from `main` or `master`.
 - `.github/workflows/release.yml` builds wheel and sdist artifacts for all Python packages on tags matching `v*` and attaches them to a GitHub release.
+
+## Docker deployment
+
+The repo now has two container deployment layouts:
+
+- `infra/` keeps the original minimal runtime + Caddy deployment assets.
+- `docker/` is a self-contained env-file driven bundle with `call-baxter`, `caddy`, `mariadb`, and `wordpress`, plus mounted config and rules for the Telegram-to-WordPress flow.

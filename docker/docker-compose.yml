@@ -1,0 +1,92 @@
+services:
+  call-baxter:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: call-baxter:docker-subdir
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+      TGCLI_BOT_TOKEN: ${TGCLI_BOT_TOKEN}
+      TELEGRAM_API_BASE: ${TELEGRAM_API_BASE:-https://api.telegram.org}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET}
+      TELEGRAM_POLL_ENABLED: ${TELEGRAM_POLL_ENABLED:-false}
+      TELEGRAM_POLL_INTERVAL_SECONDS: ${TELEGRAM_POLL_INTERVAL_SECONDS:-60}
+      TELEGRAM_POLL_TIMEOUT_SECONDS: ${TELEGRAM_POLL_TIMEOUT_SECONDS:-10}
+      TELEGRAM_POLL_LIMIT: ${TELEGRAM_POLL_LIMIT:-100}
+      TELEGRAM_ALLOWED_UPDATES: ${TELEGRAM_ALLOWED_UPDATES:-message,edited_message,callback_query,message_reaction}
+      TG_MEDIA_STORAGE_MODE: ${TG_MEDIA_STORAGE_MODE:-file}
+      WP_BASE_URL: ${WP_BASE_URL:-http://wordpress}
+      WP_USERNAME: ${WP_USERNAME:-wp-bot}
+      WP_APP_PASSWORD: ${WP_APP_PASSWORD:-application-password-here}
+      WP_PUBLISH_STATUS: ${WP_PUBLISH_STATUS:-draft}
+      WP_REQUIRED_HASHTAG: ${WP_REQUIRED_HASHTAG:-#blog}
+      WP_BLOG_CATEGORY_ID: ${WP_BLOG_CATEGORY_ID:-1}
+      WP_NEWS_CATEGORY_ID: ${WP_NEWS_CATEGORY_ID:-2}
+    volumes:
+      - ./state/run:/srv/run
+      - ./state/data:/srv/data
+      - ./rules.d:/srv/rules.d
+      - ./config/call-baxter.yml:/srv/config/call-baxter.yml:ro
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - call-baxter
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./config/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./state/run:/srv/run
+      - ./state/caddy_data:/data
+      - ./state/caddy_config:/config
+
+  db:
+    image: mariadb:11
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MYSQL_DATABASE: ${WORDPRESS_DB_NAME:-wordpress}
+      MYSQL_USER: ${WORDPRESS_DB_USER:-wordpress}
+      MYSQL_PASSWORD: ${WORDPRESS_DB_PASSWORD:-wordpress}
+      MYSQL_ROOT_PASSWORD: ${WORDPRESS_DB_ROOT_PASSWORD:-rootpassword}
+    volumes:
+      - ./state/mysql:/var/lib/mysql
+
+  wordpress:
+    image: wordpress:php8.2-apache
+    restart: unless-stopped
+    depends_on:
+      - db
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      WORDPRESS_DB_HOST: db:3306
+      WORDPRESS_DB_USER: ${WORDPRESS_DB_USER:-wordpress}
+      WORDPRESS_DB_PASSWORD: ${WORDPRESS_DB_PASSWORD:-wordpress}
+      WORDPRESS_DB_NAME: ${WORDPRESS_DB_NAME:-wordpress}
+      WP_ENVIRONMENT_TYPE: ${WP_ENVIRONMENT_TYPE:-local}
+      WP_DEBUG: ${WP_DEBUG:-true}
+    ports:
+      - "${WORDPRESS_PORT:-8080}:80"
+    volumes:
+      - ./state/wordpress:/var/www/html

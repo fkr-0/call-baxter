@@ -1,0 +1,9 @@
+id: flush-media-groups
+enabled: true
+match:
+  source: system
+  kind: system.heartbeat
+actions:
+  - kind: wordpress.flush_due_media_groups
+    args:
+      state_db_path: /srv/data/wp-publications.db

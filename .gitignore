@@ -10,6 +10,7 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
 dist/
 build/
 site/
@@ -24,8 +25,19 @@ site/
 .venv-e2e/
 wordpress.env
 
+# Local agent/workspace metadata and private review artifacts
+.serena/
+baxter-review.yml
+todo.yml
+
+# Generated local example databases
+packages/call-baxter/examples/*.db
+
 # Runtime/deploy state
 infra/run/
 infra/data/
 infra/caddy_data/
 infra/caddy_config/
+docker/.env
+docker/state
+docker/state/

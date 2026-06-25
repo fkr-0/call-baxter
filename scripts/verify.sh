@@ -49,5 +49,14 @@ echo "== compose config =="
 echo "== docker hardening =="
 "${ROOT}/scripts/verify-docker-hardening.sh"
 
+echo "== docker subdir layout =="
+bash "${ROOT}/scripts/verify-docker-layout.sh"
+
 echo "== local env files ignored =="
 (cd "${ROOT}" && git check-ignore wordpress.env .venv-e2e >/dev/null)
+
+echo "== repository hygiene =="
+bash "${ROOT}/scripts/verify-repo-hygiene.sh"
+
+echo "== documented commands =="
+bash "${ROOT}/scripts/verify-docs-commands.sh"

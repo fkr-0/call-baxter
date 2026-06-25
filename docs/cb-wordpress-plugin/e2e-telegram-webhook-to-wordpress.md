@@ -1,0 +1,1 @@
+--8<-- "../../packages/wordpress-plugin/docs/e2e-telegram-webhook-to-wordpress.md"

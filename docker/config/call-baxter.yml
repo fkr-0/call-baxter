@@ -1,0 +1,36 @@
+plugins:
+  - call_baxter.plugins.system
+  - module: call_baxter.plugins.telegram
+    config:
+      bot_token: ${TGCLI_BOT_TOKEN}
+      api_base: ${TELEGRAM_API_BASE:-https://api.telegram.org}
+      event_source: telegram
+      projection_database_url: /srv/data/tg.db
+      projection_bot_ref: bot:main
+      projection_source: call-baxter
+      projection_media_storage_mode: ${TG_MEDIA_STORAGE_MODE:-file}
+      projection_media_base_dir: /srv/data/tg-media
+  - module: cb_wordpress_plugin.plugin
+    config:
+      base_url: ${WP_BASE_URL}
+      username: ${WP_USERNAME}
+      app_password: ${WP_APP_PASSWORD}
+      publish_status: ${WP_PUBLISH_STATUS:-draft}
+      required_hashtag: ${WP_REQUIRED_HASHTAG:-#blog}
+      state_db_path: /srv/data/wp-publications.db
+      media_group_wait_seconds: 45
+      status_by_hashtag:
+        "#draft": draft
+        "#publish": publish
+      category_ids_by_hashtag:
+        "#blog": ${WP_BLOG_CATEGORY_ID:-1}
+        "#news": ${WP_NEWS_CATEGORY_ID:-2}
+      sync_tags_from_hashtags: true
+rules_dir: /srv/rules.d
+schedules:
+  - name: heartbeat
+    poller: system.heartbeat
+    interval_seconds: 60
+    enabled: true
+    config:
+      message: heartbeat
