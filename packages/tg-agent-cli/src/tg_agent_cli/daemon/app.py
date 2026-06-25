@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import hmac
+import os
 from pathlib import Path
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ..api.client import TelegramBotApi
@@ -88,6 +91,25 @@ class PollScheduleCreateRequest(BaseModel):
     enabled: bool = True
 
 
+def _read_bearer_token(authorization: str | None) -> str | None:
+    if not authorization:
+        return None
+    prefix = 'Bearer '
+    if not authorization.startswith(prefix):
+        return None
+    return authorization[len(prefix) :].strip()
+
+
+def _require_bearer_auth(authorization: str | None, expected_token: str | None) -> None:
+    if not expected_token:
+        return
+    provided = _read_bearer_token(authorization)
+    if provided is None:
+        raise HTTPException(status_code=401, detail='Missing bearer token')
+    if not hmac.compare_digest(provided, expected_token):
+        raise HTTPException(status_code=403, detail='Invalid token')
+
+
 
 def create_app(
     database_url: str | None = None,
@@ -110,6 +132,16 @@ def create_app(
     hooks = HookRegistry()
     from .. import __version__
     app = FastAPI(title='tg-agent-cli-daemon', version=__version__)
+    ingress_token = os.getenv('CALL_BAXTER_INGRESS_TOKEN')
+
+    @app.middleware('http')
+    async def require_configured_bearer_token(request: Request, call_next):
+        if request.url.path.startswith('/v1/'):
+            try:
+                _require_bearer_auth(request.headers.get('Authorization'), ingress_token)
+            except HTTPException as exc:
+                return JSONResponse(status_code=exc.status_code, content={'detail': exc.detail})
+        return await call_next(request)
 
     def api_client() -> TelegramBotApi | None:
         return TelegramBotApi(base_settings.bot_token, base_settings.api_base) if base_settings.bot_token else None

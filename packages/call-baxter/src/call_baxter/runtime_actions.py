@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from .models import ActionInvocation, ActionResult, EventEnvelope
+from .registry import Registry
+from .runtime_validation import validate_payload
+from .store.db import Database
+from .template import render_payload
+
+
+@dataclass
+class ActionRunner:
+    db: Database
+    runtime_context: Any
+
+    def run_chain(self, action: ActionInvocation, event: EventEnvelope, registry: Registry) -> tuple[list[str], bool]:
+        refs: list[str] = []
+        rendered = action.model_copy(update={'args': render_payload(action.args, event)})
+        action_ref, result = self.execute(rendered, event=event, registry=registry)
+        refs.append(action_ref)
+        for follow_up in (rendered.on_success if result.ok else rendered.on_error):
+            follow_rendered = follow_up.model_copy(update={'args': render_payload(follow_up.args, event, result)})
+            follow_ref, _ = self.execute(follow_rendered, event=event, registry=registry)
+            refs.append(follow_ref)
+        return refs, result.ok
+
+    def execute(self, action: ActionInvocation, event: EventEnvelope | None, registry: Registry) -> tuple[str, ActionResult]:
+        definition = registry.action_definitions.get(action.kind)
+        if definition is None:
+            raise KeyError(f'unknown action kind: {action.kind}')
+        errors = validate_payload(definition.expects, action.args)
+        if errors:
+            raise ValueError('; '.join(errors))
+        action_ref = self.db.record_action(action.kind, action.subject_ref or (event.subject_ref if event else None), action.args)
+        executor = registry.action_executors.get(action.kind)
+        if executor is None:
+            result = ActionResult(ok=True, code='dry-run', message='no executor registered', outputs={'action_ref': action_ref})
+        else:
+            result = executor(action, self.runtime_context)
+        self.db.finish_action(action_ref, 'ok' if result.ok else 'error', result.model_dump(), None if result.ok else result.message)
+        return action_ref, result

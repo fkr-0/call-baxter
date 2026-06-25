@@ -6,8 +6,8 @@ from typing import Any
 import os
 
 import uvicorn
-from fastapi import Body, FastAPI, Header, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import Body, FastAPI, Header, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, CliApp, SettingsConfigDict
 
@@ -80,6 +80,10 @@ def _require_ingress_auth(authorization: str | None, expected_token: str | None)
         raise HTTPException(status_code=403, detail='Invalid token')
 
 
+def _is_ingress_execution_path(path: str) -> bool:
+    return path.startswith('/v1/ingress/') or path.startswith('/v1/webhooks/')
+
+
 def _uvicorn_kwargs(*, host: str, port: int, uds: str | None) -> dict[str, Any]:
     """Generate uvicorn kwargs based on whether using UDS or TCP."""
     if uds:
@@ -103,12 +107,23 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     )
     runtime = build_runtime(config, db_path, mode="daemon")
     ingress_token = os.getenv('CALL_BAXTER_INGRESS_TOKEN')
+    api_key = os.getenv('CALL_BAXTER_API_KEY')
     app = FastAPI(
         title="Call Baxter Daemon",
         version="0.2.0",  # kept in sync with pyproject.toml
         description="Event-driven runtime with plugin system and rule engine",
     )
     app.state.runtime = runtime
+
+    @app.middleware('http')
+    async def require_admin_api_key(request: Request, call_next):
+        path = request.url.path
+        if path.startswith('/v1/') and not _is_ingress_execution_path(path):
+            try:
+                _require_ingress_auth(request.headers.get('Authorization'), api_key)
+            except HTTPException as exc:
+                return JSONResponse(status_code=exc.status_code, content={'detail': exc.detail})
+        return await call_next(request)
 
     def rt() -> RuntimeApp:
         """Get the runtime instance from app state."""

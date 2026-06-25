@@ -33,28 +33,34 @@ class TelegramBotApi:
             return result
         return {'result': result}
 
+    def _expect_dict(self, method: str, result: dict[str, Any] | list[dict[str, Any]]) -> dict[str, Any]:
+        if not isinstance(result, dict):
+            raise TypeError(f'{method} expected dict result, got {type(result).__name__}')
+        return result
+
+    def _expect_list(self, method: str, result: dict[str, Any] | list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not isinstance(result, list):
+            raise TypeError(f'{method} expected list result, got {type(result).__name__}')
+        return result
+
     def get_me(self) -> dict[str, Any]:
         result = self._call('getMe')
-        assert isinstance(result, dict)
-        return result
+        return self._expect_dict('getMe', result)
 
     def get_webhook_info(self) -> dict[str, Any]:
         result = self._call('getWebhookInfo')
-        assert isinstance(result, dict)
-        return result
+        return self._expect_dict('getWebhookInfo', result)
 
     def set_webhook(self, url: str, allowed_updates: list[str] | None = None) -> dict[str, Any]:
         payload: dict[str, Any] = {'url': url}
         if allowed_updates is not None:
             payload['allowed_updates'] = allowed_updates
         result = self._call('setWebhook', payload)
-        assert isinstance(result, dict)
-        return result
+        return self._expect_dict('setWebhook', result)
 
     def delete_webhook(self, drop_pending_updates: bool = False) -> dict[str, Any]:
         result = self._call('deleteWebhook', {'drop_pending_updates': drop_pending_updates})
-        assert isinstance(result, dict)
-        return result
+        return self._expect_dict('deleteWebhook', result)
 
     def get_updates(
         self,
@@ -70,16 +76,14 @@ class TelegramBotApi:
         if allowed_updates is not None:
             payload['allowed_updates'] = allowed_updates
         result = self._call('getUpdates', payload)
-        assert isinstance(result, list)
-        return result
+        return self._expect_list('getUpdates', result)
 
     def send_message(self, chat_id: int, text: str, reply_to_message_id: int | None = None) -> dict[str, Any]:
         payload: dict[str, Any] = {'chat_id': chat_id, 'text': text}
         if reply_to_message_id is not None:
             payload['reply_parameters'] = {'message_id': reply_to_message_id}
         result = self._call('sendMessage', payload)
-        assert isinstance(result, dict)
-        return result
+        return self._expect_dict('sendMessage', result)
 
     def send_photo(self, chat_id: int, photo: bytes, filename: str, caption: str | None = None) -> dict[str, Any]:
         files = {'photo': (filename, photo)}
@@ -117,39 +121,33 @@ class TelegramBotApi:
                 'is_big': is_big,
             },
         )
-        assert isinstance(result, dict)
-        return result
+        return self._expect_dict('setMessageReaction', result)
 
     def answer_callback_query(self, callback_query_id: str, text: str | None = None, show_alert: bool = False) -> dict[str, Any]:
         payload: dict[str, Any] = {'callback_query_id': callback_query_id, 'show_alert': show_alert}
         if text:
             payload['text'] = text
         result = self._call('answerCallbackQuery', payload)
-        assert isinstance(result, dict)
-        return result
+        return self._expect_dict('answerCallbackQuery', result)
 
     def delete_message(self, chat_id: int, message_id: int) -> dict[str, Any]:
         result = self._call('deleteMessage', {'chat_id': chat_id, 'message_id': message_id})
-        assert isinstance(result, dict)
-        return result
+        return self._expect_dict('deleteMessage', result)
 
     def pin_chat_message(self, chat_id: int, message_id: int, disable_notification: bool = False) -> dict[str, Any]:
         result = self._call(
             'pinChatMessage',
             {'chat_id': chat_id, 'message_id': message_id, 'disable_notification': disable_notification},
         )
-        assert isinstance(result, dict)
-        return result
+        return self._expect_dict('pinChatMessage', result)
 
     def unpin_chat_message(self, chat_id: int, message_id: int) -> dict[str, Any]:
         result = self._call('unpinChatMessage', {'chat_id': chat_id, 'message_id': message_id})
-        assert isinstance(result, dict)
-        return result
+        return self._expect_dict('unpinChatMessage', result)
 
     def get_file(self, file_id: str) -> dict[str, Any]:
         result = self._call('getFile', {'file_id': file_id})
-        assert isinstance(result, dict)
-        return result
+        return self._expect_dict('getFile', result)
 
     def download_file_bytes(self, file_path: str) -> bytes:
         response = self._client.get(f'{self.file_base_url}/{file_path.lstrip("/")}')

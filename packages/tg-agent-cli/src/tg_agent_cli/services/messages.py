@@ -1,14 +1,8 @@
 from __future__ import annotations
 
-import json
-from datetime import datetime
-
 from ..domain.models import ChatDetail, ChatSummary, MessageDetail, MessageEntity, MessageSummary
 from ..store.db import Database
-
-
-def _parse_dt(value: str | None) -> datetime | None:
-    return datetime.fromisoformat(value) if value else None
+from .parsing import parse_dt, parse_json_field
 
 
 class MessageQueryService:
@@ -53,7 +47,7 @@ class MessageQueryService:
                 ref=row['ref'],
                 chat_ref=row['chat_ref'],
                 message_id=row['message_id'],
-                date=_parse_dt(row['date_ts']),
+                date=parse_dt(row['date_ts']),
                 from_user_ref=row['from_user_ref'],
                 text_preview=row['text_preview'],
                 media_kind=row['media_kind'],
@@ -83,7 +77,7 @@ class MessageQueryService:
             ref=row['ref'],
             chat_ref=row['chat_ref'],
             message_id=row['message_id'],
-            date=_parse_dt(row['date_ts']),
+            date=parse_dt(row['date_ts']),
             from_user_ref=row['from_user_ref'],
             text_preview=row['text_preview'],
             media_kind=row['media_kind'],
@@ -92,7 +86,7 @@ class MessageQueryService:
             thread_id=row['thread_id'],
             text=row['text'],
             caption=row['caption'],
-            raw_message=json.loads(row['raw_message']),
+            raw_message=parse_json_field(row['raw_message'], field_name='raw_message', record_ref=row['ref']),
         )
 
     def list_entities(self, message_ref: str) -> list[MessageEntity]:
@@ -110,7 +104,7 @@ class MessageQueryService:
                 language=row['language'],
                 custom_emoji_id=row['custom_emoji_id'],
                 user_ref=f'user:{row["user_id"]}' if row['user_id'] is not None else None,
-                raw_entity=json.loads(row['raw_entity']),
+                raw_entity=parse_json_field(row['raw_entity'], field_name='raw_entity', record_ref=message_ref),
             )
             for row in rows
         ]
@@ -139,7 +133,7 @@ class MessageQueryService:
                 title=row['title'],
                 username=row['username'],
                 first_name=row['first_name'],
-                last_seen_at=_parse_dt(row['last_seen_at']),
+                last_seen_at=parse_dt(row['last_seen_at']),
             )
             for row in rows
         ]
@@ -158,6 +152,6 @@ class MessageQueryService:
             title=row['title'],
             username=row['username'],
             first_name=row['first_name'],
-            last_seen_at=_parse_dt(row['last_seen_at']),
-            raw_chat=json.loads(row['raw_chat']) if row['raw_chat'] else None,
+            last_seen_at=parse_dt(row['last_seen_at']),
+            raw_chat=parse_json_field(row['raw_chat'], field_name='raw_chat', record_ref=row['ref']) if row['raw_chat'] else None,
         )

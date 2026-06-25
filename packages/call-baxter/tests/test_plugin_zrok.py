@@ -75,3 +75,16 @@ def test_subprocess_exception():
 
     assert not result.ok
     assert "zrok not found" in result.message
+
+
+def test_rejects_disallowed_subcommand_before_subprocess():
+    r = _load({"allowed_subcommands": ["share", "status", "version"]})
+
+    with patch("subprocess.run") as mock_sub:
+        inv = ActionInvocation(kind="zrok.run", args={"args": ["admin", "delete", "all"]})
+        result = r.action_executors["zrok.run"](inv, None)
+
+    assert not result.ok
+    assert result.code == "zrok.run.disallowed"
+    assert "admin" in result.message
+    mock_sub.assert_not_called()

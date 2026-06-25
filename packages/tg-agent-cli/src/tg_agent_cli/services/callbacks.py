@@ -1,15 +1,9 @@
 from __future__ import annotations
 
-import json
-from datetime import datetime
-
 from ..domain.models import CallbackQueryDetail, CallbackQuerySummary
 from ..refs import make_user_ref
 from ..store.db import Database
-
-
-def _parse_dt(value: str | None) -> datetime | None:
-    return datetime.fromisoformat(value) if value else None
+from .parsing import parse_dt, parse_json_field
 
 
 class CallbackQueryService:
@@ -38,7 +32,7 @@ class CallbackQueryService:
                 from_user_ref=make_user_ref(row['from_user_id']) if row['from_user_id'] is not None else None,
                 data=row['data'],
                 answered=bool(row['answered']),
-                received_at=_parse_dt(row['received_at']),
+                received_at=parse_dt(row['received_at']),
             )
             for row in rows
         ]
@@ -66,7 +60,7 @@ class CallbackQueryService:
             data=row['data'],
             game_short_name=row['game_short_name'],
             answered=bool(row['answered']),
-            answered_at=_parse_dt(row['answered_at']),
-            received_at=_parse_dt(row['received_at']),
-            raw_callback=json.loads(row['raw_callback']),
+            answered_at=parse_dt(row['answered_at']),
+            received_at=parse_dt(row['received_at']),
+            raw_callback=parse_json_field(row['raw_callback'], field_name='raw_callback', record_ref=row['ref']),
         )

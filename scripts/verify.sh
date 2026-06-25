@@ -52,6 +52,9 @@ echo "== docker hardening =="
 echo "== docker subdir layout =="
 bash "${ROOT}/scripts/verify-docker-layout.sh"
 
+echo "== infra todo invariants =="
+bash "${ROOT}/scripts/verify-infra-todos.sh"
+
 echo "== local env files ignored =="
 (cd "${ROOT}" && git check-ignore wordpress.env .venv-e2e >/dev/null)
 
@@ -60,6 +63,9 @@ bash "${ROOT}/scripts/verify-repo-hygiene.sh"
 
 echo "== documented commands =="
 bash "${ROOT}/scripts/verify-docs-commands.sh"
+
+echo "== quality/architecture todo invariants =="
+bash "${ROOT}/scripts/verify-qual-arch-todos.sh"
 
 echo "== coverage floors =="
 bash "${ROOT}/scripts/verify-coverage.sh"

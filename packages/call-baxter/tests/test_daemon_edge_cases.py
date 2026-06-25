@@ -13,7 +13,12 @@ from call_baxter.daemon.app import (
 )
 
 
-def _client(tmp_path: Path, monkeypatch: Any | None = None, ingress_token: str | None = None) -> TestClient:
+def _client(
+    tmp_path: Path,
+    monkeypatch: Any | None = None,
+    ingress_token: str | None = None,
+    api_key: str | None = None,
+) -> TestClient:
     rules_dir = tmp_path / 'rules.d'
     rules_dir.mkdir()
     config_path = tmp_path / 'config.yml'
@@ -34,6 +39,10 @@ def _client(tmp_path: Path, monkeypatch: Any | None = None, ingress_token: str |
             monkeypatch.delenv('CALL_BAXTER_INGRESS_TOKEN', raising=False)
         else:
             monkeypatch.setenv('CALL_BAXTER_INGRESS_TOKEN', ingress_token)
+        if api_key is None:
+            monkeypatch.delenv('CALL_BAXTER_API_KEY', raising=False)
+        else:
+            monkeypatch.setenv('CALL_BAXTER_API_KEY', api_key)
     return TestClient(create_app(str(config_path), str(tmp_path / 'cb.db')))
 
 
@@ -90,6 +99,42 @@ def test_ingress_auth_rejects_missing_or_invalid_bearer_and_accepts_valid_token(
     assert invalid.status_code == 403
     assert valid.status_code == 200
     assert valid.json()['emitted_refs']
+
+
+def test_non_ingress_v1_routes_require_api_key_when_configured(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    client = _client(tmp_path, monkeypatch, api_key='admin-token')
+
+    missing = client.get('/v1/plugins')
+    invalid = client.get('/v1/plugins', headers={'Authorization': 'Bearer wrong-token'})
+    valid = client.get('/v1/plugins', headers={'Authorization': 'Bearer admin-token'})
+
+    assert missing.status_code == 401
+    assert missing.json()['detail'] == 'Missing bearer token'
+    assert invalid.status_code == 403
+    assert invalid.json()['detail'] == 'Invalid token'
+    assert valid.status_code == 200
+
+
+def test_ingress_routes_keep_separate_ingress_token_when_api_key_is_configured(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    client = _client(
+        tmp_path,
+        monkeypatch,
+        ingress_token='webhook-token',
+        api_key='admin-token',
+    )
+
+    response = client.post(
+        '/v1/ingress/unknown.ingress',
+        json={},
+        headers={'Authorization': 'Bearer webhook-token'},
+    )
+
+    assert response.status_code == 400
+    assert response.json()['detail'] == "'unknown ingress: unknown.ingress'"
 
 
 def test_daemon_returns_not_found_for_unknown_ui_rule_and_draft(tmp_path: Path, monkeypatch: Any) -> None:

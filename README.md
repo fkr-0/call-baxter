@@ -38,7 +38,19 @@ Run the canonical verification gate before changing or releasing the repository:
 ./scripts/verify.sh
 ```
 
-This root gate runs all package tests, ruff, mypy, package builds, Compose validation, Docker hardening checks, repository hygiene checks, and documentation command checks.
+This root gate runs all package tests, ruff, mypy, package builds, Compose validation, Docker hardening checks, infra todo checks, repository hygiene checks, documentation command checks, quality/architecture todo checks, and coverage floors.
+
+Focused infra todo verification is also available with:
+
+```bash
+./scripts/verify-infra-todos.sh
+```
+
+Focused quality/architecture todo verification is available with:
+
+```bash
+./scripts/verify-qual-arch-todos.sh
+```
 
 ## Deploy from monorepo root
 

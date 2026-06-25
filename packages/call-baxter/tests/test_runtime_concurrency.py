@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event, Thread
@@ -75,7 +74,7 @@ def test_reload_failure_preserves_existing_registry_and_rules(tmp_path: Path, mo
     def fail_plugin_load(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError('plugin load failed')
 
-    monkeypatch.setattr('call_baxter.runtime.load_plugins', fail_plugin_load)
+    monkeypatch.setattr('call_baxter.runtime_state.load_plugins', fail_plugin_load)
 
     with pytest.raises(RuntimeError, match='plugin load failed'):
         runtime.reload()
@@ -98,7 +97,7 @@ def test_publish_during_blocked_reload_never_observes_empty_registry(
         assert allow_reload_to_finish.wait(timeout=5)
         raise RuntimeError('reload intentionally blocked')
 
-    monkeypatch.setattr('call_baxter.runtime.load_plugins', blocked_plugin_load)
+    monkeypatch.setattr('call_baxter.runtime_state.load_plugins', blocked_plugin_load)
 
     reload_thread = Thread(target=lambda: pytest.raises(RuntimeError, runtime.reload), daemon=True)
     reload_thread.start()
@@ -137,15 +136,15 @@ def test_parallel_rules_reuse_runtime_executor_across_publish_calls(tmp_path: Pa
     )
 
     runtime.publish_event(event)
-    first_executor = runtime._executor
+    first_executor = runtime.rules._executor
     runtime.publish_event(event)
 
     assert first_executor is not None
-    assert runtime._executor is first_executor
+    assert runtime.rules._executor is first_executor
     assert len(calls) == 4
 
     first_executor.shutdown(wait=True)
-    runtime._executor = None
+    runtime.rules._executor = None
 
 
 def test_database_initialization_enables_wal_and_busy_timeout(tmp_path: Path) -> None:

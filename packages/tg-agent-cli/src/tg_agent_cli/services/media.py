@@ -1,14 +1,8 @@
 from __future__ import annotations
 
-import json
-from datetime import datetime
-
 from ..domain.models import MediaAssetDetail, MediaAssetSummary
 from ..store.db import Database
-
-
-def _parse_dt(value: str | None) -> datetime | None:
-    return datetime.fromisoformat(value) if value else None
+from .parsing import parse_dt, parse_json_field
 
 
 class MediaQueryService:
@@ -65,7 +59,7 @@ class MediaQueryService:
                 storage_mode=row['storage_mode'],
                 download_status=row['download_status'],
                 local_path=row['local_path'],
-                created_at=_parse_dt(row['created_at']),
+                created_at=parse_dt(row['created_at']),
             )
             for row in rows
         ]
@@ -101,7 +95,7 @@ class MediaQueryService:
             download_status=row['download_status'],
             local_path=row['local_path'],
             download_error=row['download_error'],
-            raw_media=json.loads(row['raw_media']),
+            raw_media=parse_json_field(row['raw_media'], field_name='raw_media', record_ref=row['ref']),
             content_size=len(blob) if blob is not None else None,
-            created_at=_parse_dt(row['created_at']),
+            created_at=parse_dt(row['created_at']),
         )

@@ -120,9 +120,21 @@ class Database:
         )
 
     _ALLOWED_TABLES = frozenset({
-        'tg_bots', 'tg_chats', 'tg_users', 'tg_messages', 'tg_updates',
-        'tg_callbacks', 'tg_media', 'tg_webhook_snapshots', 'tg_actions',
-        'tg_poll_schedules', 'tg_poll_runs',
+        'handler_executions',
+        'route_executions',
+        'tg_actions',
+        'tg_bots',
+        'tg_callback_queries',
+        'tg_chats',
+        'tg_message_entities',
+        'tg_message_media',
+        'tg_message_reactions',
+        'tg_messages',
+        'tg_poll_runs',
+        'tg_poll_schedules',
+        'tg_updates',
+        'tg_users',
+        'tg_webhook_snapshots',
     })
 
     def table_count(self, table: str) -> int:

@@ -1,17 +1,12 @@
 from __future__ import annotations
 
-import json
-from datetime import datetime
 from pathlib import Path
 
 from ..api.client import TelegramBotApi
 from ..domain.models import ActionDetail, ActionResult, ActionSummary
 from ..refs import parse_ref
 from ..store.db import Database
-
-
-def _parse_dt(value: str | None) -> datetime | None:
-    return datetime.fromisoformat(value) if value else None
+from .parsing import parse_dt, parse_json_field
 
 
 class ActionQueryService:
@@ -39,8 +34,8 @@ class ActionQueryService:
                 action_kind=row['action_kind'],
                 ok=bool(row['ok']) if row['ok'] is not None else None,
                 subject_ref=row['subject_ref'],
-                created_at=_parse_dt(row['created_at']),
-                finished_at=_parse_dt(row['finished_at']),
+                created_at=parse_dt(row['created_at']),
+                finished_at=parse_dt(row['finished_at']),
                 error=row['error'],
             )
             for row in rows
@@ -58,11 +53,11 @@ class ActionQueryService:
             action_kind=row['action_kind'],
             ok=bool(row['ok']) if row['ok'] is not None else None,
             subject_ref=row['subject_ref'],
-            request=json.loads(row['request']),
-            response=json.loads(row['response']) if row['response'] else None,
+            request=parse_json_field(row['request'], field_name='request', record_ref=row['ref']),
+            response=parse_json_field(row['response'], field_name='response', record_ref=row['ref']) if row['response'] else None,
             error=row['error'],
-            created_at=_parse_dt(row['created_at']),
-            finished_at=_parse_dt(row['finished_at']),
+            created_at=parse_dt(row['created_at']),
+            finished_at=parse_dt(row['finished_at']),
         )
 
 

@@ -1,14 +1,8 @@
 from __future__ import annotations
 
-import json
-from datetime import datetime
-
 from ..domain.models import UpdateDetail, UpdateSummary
 from ..store.db import Database
-
-
-def _parse_dt(value: str | None) -> datetime | None:
-    return datetime.fromisoformat(value) if value else None
+from .parsing import parse_dt, parse_json_field
 
 
 class UpdateQueryService:
@@ -48,7 +42,7 @@ class UpdateQueryService:
                 status=row['status'],
                 chat_id=row['chat_id'],
                 message_id=row['message_id'],
-                received_at=_parse_dt(row['received_at']),
+                received_at=parse_dt(row['received_at']),
             )
             for row in rows
         ]
@@ -67,7 +61,7 @@ class UpdateQueryService:
             status=row['status'],
             chat_id=row['chat_id'],
             message_id=row['message_id'],
-            received_at=_parse_dt(row['received_at']),
-            raw_update=json.loads(row['raw_update']),
+            received_at=parse_dt(row['received_at']),
+            raw_update=parse_json_field(row['raw_update'], field_name='raw_update', record_ref=row['ref']),
             error=row['error'],
         )

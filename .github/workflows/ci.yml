@@ -7,13 +7,21 @@ on:
       - main
       - master
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   tests:
-    name: Test ${{ matrix.package }}
+    name: Test ${{ matrix.package }} on Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        python-version:
+          - "3.11"
+          - "3.12"
+          - "3.13"
         package:
           - call-baxter
           - tg-agent-cli
@@ -30,18 +38,22 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python-version }}
 
       - name: Run pytest
         working-directory: packages/${{ matrix.package }}
         run: uv run --extra dev python -m pytest -q
 
   quality:
-    name: Lint, typecheck, and build ${{ matrix.package }}
+    name: Lint, typecheck, and build ${{ matrix.package }} on Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        python-version:
+          - "3.11"
+          - "3.12"
+          - "3.13"
         package:
           - call-baxter
           - tg-agent-cli
@@ -58,7 +70,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python-version }}
 
       - name: Run ruff
         working-directory: packages/${{ matrix.package }}
@@ -71,6 +83,16 @@ jobs:
       - name: Build package
         working-directory: packages/${{ matrix.package }}
         run: uv build --sdist --wheel
+
+  docker:
+    name: Build Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -f infra/Dockerfile .
 
   docs:
     name: Build docs

@@ -1,0 +1,243 @@
+tasks:
+  metadata:
+    project: call-baxter
+    source_review: project-review.yml
+    derived_at: '2026-06-25'
+    method: evidence-based rebaseline from project-review.yml plus current repository verification
+    current_verification:
+      command: ./scripts/verify.sh
+      result: pass
+      evidence:
+        - call-baxter pytest: 87 passed, 1 warning
+        - tg-agent-cli pytest: 12 passed
+        - wordpress-plugin pytest: 22 passed
+        - ruff: all package checks passed
+        - mypy: all package checks passed
+        - package builds: all three packages built
+        - compose config: passed with infra/.env.example
+        - docker hardening: passed
+        - docker subdir layout: passed
+        - local env ignore check: passed
+    notes:
+      - project-review.yml is stale for several P0/P1 claims; tasks below preserve its intent but use current verification status.
+      - Do not print or commit local secret-like files; local/private review artifacts are treated as ignored workspace artifacts.
+      - Production code changes must follow RED/GREEN/REFACTOR with failing tests or failing verification commands first.
+
+  sequence:
+    - id: T001
+      review_refs: [P0-001]
+      title: Finish repository hygiene and source-of-truth classification
+      severity: P0
+      status: done
+      rationale: Release reproducibility still depends on classifying remaining visible untracked source/deploy files.
+      current_evidence:
+        - Local/private artifacts were not ignored before this task started.
+        - Current root verification passes, but intentional untracked files remain visible.
+      acceptance:
+        - No local/private artifacts appear as committable candidates.
+        - Remaining visible untracked files are either tracked intentionally or explicitly deferred in this task list.
+        - git status --short is explainable line-by-line.
+      verification:
+        - git check-ignore -v .serena/project.yml baxter-review.yml packages/call-baxter/examples/call-baxter.db
+        - git ls-files --others --exclude-standard
+        - git status --short
+      subtasks:
+        - id: T001.1
+          title: Ignore local/private artifacts discovered during rebaseline
+          status: done
+          files_changed: [.gitignore]
+          red_command: git check-ignore .serena/project.yml baxter-review.yml packages/call-baxter/examples/call-baxter.db
+          red_result: failed; the paths were not ignored
+          green_command: git check-ignore -v .serena/project.yml baxter-review.yml packages/call-baxter/examples/call-baxter.db
+          green_result: passed; all paths are ignored by root .gitignore
+        - id: T001.2
+          title: Classify remaining visible untracked files
+          status: done
+          current_findings:
+            - Path-only secret-like scan found candidate placeholders/secret fields in docker/config/call-baxter.yml, docker/docker-compose.yml, and packages/wordpress-plugin/docs/e2e-telegram-webhook-to-wordpress.md; values were not printed.
+            - These findings require masked manual review before staging those paths.
+          add_candidates:
+            - .github/workflows/docs.yml
+            - .github/workflows/release.yml
+            - bridge.json
+            - docker/.env.example
+            - docker/Dockerfile
+            - docker/README.md
+            - docker/config/Caddyfile
+            - docker/config/call-baxter.yml
+            - docker/docker-compose.yml
+            - docker/entrypoint-call-baxter.sh
+            - docker/rules.d/flush-media-groups.yml
+            - docker/rules.d/mirror-telegram-edit.yml
+            - docker/rules.d/mirror-telegram-message.yml
+            - docker/rules.d/stage-media-group.yml
+            - docs/cb-wordpress-plugin/e2e-telegram-webhook-to-wordpress.md
+            - packages/wordpress-plugin/docs/e2e-telegram-webhook-to-wordpress.md
+            - scripts/smoke-container.sh
+            - scripts/verify-docker-layout.sh
+          verification:
+            - git ls-files --others --exclude-standard
+        - id: T001.3
+          title: Add a repository hygiene guard to the root verification gate
+          status: done
+          dependency: T001.2
+          proposed_behavior:
+            - fail on unexpected visible untracked files outside an explicit allowlist for current work
+            - assert local env/private artifacts remain ignored
+            - keep output path-only and never print secret contents
+
+    - id: T002
+      review_refs: [P0-002]
+      title: Keep package dependency/test environments reproducible
+      severity: P0
+      status: done_currently_verified
+      rationale: project-review.yml reported test collection failures, but current root verification shows all packages pass.
+      verification:
+        - cd packages/tg-agent-cli && uv run --extra dev python -m pytest -q
+        - cd packages/wordpress-plugin && uv run --extra dev python -m pytest -q
+      next_action: Keep these commands in root verification and CI.
+
+    - id: T003
+      review_refs: [P0-003]
+      title: Keep deployment config validating from sample env
+      severity: P0
+      status: done_currently_verified
+      rationale: Compose validation passes with infra/.env.example in the current root gate.
+      verification:
+        - cd infra && docker compose --env-file .env.example config
+      next_action: Add/keep negative tests for real deploy mode rejecting blank required secrets.
+
+    - id: T004
+      review_refs: [P0-004]
+      title: Preserve root reproducible verification gate and command discovery
+      severity: P0
+      status: done
+      rationale: bridge.json and scripts/verify.sh are staged; command discovery and full verify pass.
+      acceptance:
+        - bridge.json is tracked or replaced by a tracked bridge.yml/Makefile/justfile.
+        - projmgrauth.discover_commands lists test/lint/typecheck/build/custom commands.
+        - ./scripts/verify.sh remains the canonical full local gate.
+      verification:
+        - projmgrauth.discover_commands /home/user/work/code/call-baxter
+        - ./scripts/verify.sh
+
+    - id: T005
+      review_refs: [P1-001]
+      title: Keep call-baxter static gates clean
+      severity: P1
+      status: done_currently_verified
+      rationale: project-review.yml reported ruff/mypy failures; current verification is green.
+      verification:
+        - cd packages/call-baxter && uv run --extra dev ruff check .
+        - cd packages/call-baxter && uv run --extra dev python -m mypy src
+
+    - id: T006
+      review_refs: [P1-002]
+      title: Create and enforce shared plugin API contract tests
+      severity: P1
+      status: done_currently_verified
+      rationale: WordPress plugin compatibility with call-baxter core is covered by tests/test_core_plugin_contract.py.
+      acceptance:
+        - Shared contract fixture imports a plugin and validates registry definitions/executors.
+        - WordPress plugin runs that contract suite in its package tests.
+      tdd:
+        red: Add a failing contract test for a minimal plugin registration/context/action behavior.
+        green: Expose stable fixture/helper and make wordpress-plugin satisfy it.
+        refactor: Consider explicit plugin_api_version only after contract behavior is green.
+      verification:
+        - cd packages/wordpress-plugin && uv run --extra dev python -m pytest tests/test_plugin_contract.py -q
+
+    - id: T007
+      review_refs: [P1-003]
+      title: Align CI with local root gate
+      severity: P1
+      status: done
+      rationale: CI calls scripts/verify.sh, and docs/release workflows are staged.
+      acceptance:
+        - CI workflow is tracked and calls the same root gate used locally.
+        - Optional docs/release workflows are tracked or deliberately deferred.
+      verification:
+        - grep -R './scripts/verify.sh' .github/workflows
+        - find .github/workflows -maxdepth 1 -type f -print
+
+    - id: T008
+      review_refs: [P1-004]
+      title: Harden container runtime and health reporting
+      severity: P1
+      status: partially_done_optional_smoke_not_run
+      rationale: Docker hardening and layout checks are staged and pass; full container smoke is still optional/manual.
+      acceptance:
+        - Docker/Compose hardening assertions are tracked and included in the root gate where appropriate.
+        - Container smoke test is either tracked as optional/manual or included in CI with clear resource expectations.
+      verification:
+        - ./scripts/verify-docker-hardening.sh
+        - bash scripts/verify-docker-layout.sh
+        - bash scripts/smoke-container.sh
+
+    - id: T009
+      review_refs: [P1-005]
+      title: Add SQLite migration and compatibility tests
+      severity: P1
+      status: done_currently_verified
+      rationale: Persistence compatibility is covered by schema migration tests in call-baxter and tg-agent-cli.
+      acceptance:
+        - Older fixture DB copies migrate without data loss.
+        - Schema versioning is explicit for call-baxter and tg-agent-cli stores.
+      tdd:
+        red: Fixture DB migration test fails because versioning/migration behavior is absent or incomplete.
+        green: Add minimal schema_version and idempotent migration path.
+        refactor: Separate schema creation from migration execution.
+      verification:
+        - root verify migrations
+
+    - id: T010
+      review_refs: [P2-001]
+      title: Keep runtime and dev dependencies separated
+      severity: P2
+      status: done_currently_verified
+      rationale: Built call-baxter wheel metadata no longer contains pytest as a runtime dependency.
+      verification:
+        - cd packages/call-baxter && uv build --wheel && unzip -p dist/*.whl '*.dist-info/METADATA' | grep -Ei 'Requires-Dist: pytest'
+      expected_result: grep finds no pytest runtime dependency
+
+    - id: T011
+      review_refs: [P2-002]
+      title: Document and test CLI/daemon contract parity
+      severity: P2
+      status: done
+      rationale: Read-only runtime contracts now have a local-client versus daemon parity test.
+      acceptance:
+        - Table-driven parity tests cover health, plugins, context, ingress, events, actions, schedules, and rules.
+        - Local and daemon outputs are normalized before comparison.
+      tdd:
+        red: Add first parity test that fails for a missing daemon route or output mismatch.
+        green: Fix the minimal route/client/output behavior.
+        refactor: Centralize output normalization helpers.
+      verification:
+        - cd packages/call-baxter && uv run --extra dev python -m pytest tests/test_cli_daemon_parity.py -q
+
+    - id: T012
+      review_refs: [P3-001]
+      title: Keep root quickstart and troubleshooting executable
+      severity: P3
+      status: done
+      rationale: README now documents ./scripts/verify.sh and scripts/verify-docs-commands.sh checks it mechanically.
+      acceptance:
+        - README quickstart names the canonical root gate.
+        - Docs smoke test executes documented root commands or checks them against bridge.json.
+      verification:
+        - root verify docs-commands
+
+    - id: T013
+      review_refs: [review_gap, security_hygiene]
+      title: Rotate any credentials that were ever present in local ignored artifacts
+      severity: P0
+      status: needs_owner_action
+      rationale: A local/private review artifact mentions secret-like material. Values are not reproduced here.
+      acceptance:
+        - Any affected Telegram/WordPress credentials are rotated outside the repository.
+        - Local env files are regenerated from .env.example with new values.
+        - Secret scanning gate is added before release.
+      verification:
+        - git check-ignore -v wordpress.env .env infra/.env packages/call-baxter/.env packages/tg-agent-cli/.env
+        - secret scanner command chosen by maintainer exits 0

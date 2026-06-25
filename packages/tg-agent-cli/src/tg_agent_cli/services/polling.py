@@ -9,6 +9,7 @@ from ..domain.models import PollHookEvent, PollRunRecord, PollScheduleRecord
 from ..ingest.normalize import MediaPolicy, ingest_update
 from ..refs import make_action_ref
 from ..store.db import Database
+from .parsing import parse_dt, parse_json_field
 
 PollHook = Callable[[PollHookEvent], None]
 
@@ -28,10 +29,6 @@ class HookRegistry:
             hook = self._hooks.get(name)
             if hook is not None:
                 hook(event)
-
-
-def _parse_dt(value: str | None) -> datetime | None:
-    return datetime.fromisoformat(value) if value else None
 
 
 class PollingService:
@@ -115,12 +112,12 @@ class PollingService:
                 interval_seconds=row['interval_seconds'],
                 timeout_seconds=row['timeout_seconds'],
                 limit=row['limit_count'],
-                allowed_updates=json.loads(row['allowed_updates']),
-                hook_names=json.loads(row['hook_names']),
+                allowed_updates=parse_json_field(row['allowed_updates'], field_name='allowed_updates', record_ref=row['name'], default=[]),
+                hook_names=parse_json_field(row['hook_names'], field_name='hook_names', record_ref=row['name'], default=[]),
                 source=row['source'],
                 last_offset=row['last_offset'],
-                last_run_at=_parse_dt(row['last_run_at']),
-                next_run_at=_parse_dt(row['next_run_at']),
+                last_run_at=parse_dt(row['last_run_at']),
+                next_run_at=parse_dt(row['next_run_at']),
             )
             for row in rows
         ]
@@ -143,12 +140,12 @@ class PollingService:
             interval_seconds=row['interval_seconds'],
             timeout_seconds=row['timeout_seconds'],
             limit=row['limit_count'],
-            allowed_updates=json.loads(row['allowed_updates']),
-            hook_names=json.loads(row['hook_names']),
+            allowed_updates=parse_json_field(row['allowed_updates'], field_name='allowed_updates', record_ref=row['name'], default=[]),
+            hook_names=parse_json_field(row['hook_names'], field_name='hook_names', record_ref=row['name'], default=[]),
             source=row['source'],
             last_offset=row['last_offset'],
-            last_run_at=_parse_dt(row['last_run_at']),
-            next_run_at=_parse_dt(row['next_run_at']),
+            last_run_at=parse_dt(row['last_run_at']),
+            next_run_at=parse_dt(row['next_run_at']),
         )
 
     def run_once(
@@ -207,8 +204,8 @@ class PollingService:
                 update_refs=update_refs,
                 processed_count=len(update_refs),
                 max_update_id=max_update_id,
-                started_at=_parse_dt(started_at),
-                finished_at=_parse_dt(finished_at),
+                started_at=parse_dt(started_at),
+                finished_at=parse_dt(finished_at),
             )
         except Exception as exc:
             finished_at = self.db.now()
@@ -220,8 +217,8 @@ class PollingService:
                 ref=run_ref,
                 schedule_name=schedule_name,
                 ok=False,
-                started_at=_parse_dt(started_at),
-                finished_at=_parse_dt(finished_at),
+                started_at=parse_dt(started_at),
+                finished_at=parse_dt(finished_at),
                 error=str(exc),
             )
 
@@ -232,11 +229,11 @@ class PollingService:
         )
         results: list[PollRunRecord] = []
         for row in rows:
-            next_run_at = _parse_dt(row['next_run_at'])
+            next_run_at = parse_dt(row['next_run_at'])
             if next_run_at is not None and next_run_at > current:
                 continue
-            allowed_updates = json.loads(row['allowed_updates'])
-            hook_names = json.loads(row['hook_names'])
+            allowed_updates = parse_json_field(row['allowed_updates'], field_name='allowed_updates', record_ref=row['name'], default=[])
+            hook_names = parse_json_field(row['hook_names'], field_name='hook_names', record_ref=row['name'], default=[])
             offset = row['last_offset']
             run = self.run_once(
                 schedule_name=row['name'],
@@ -272,11 +269,11 @@ class PollingService:
                 ref=row['ref'],
                 schedule_name=row['schedule_name'],
                 ok=bool(row['ok']),
-                update_refs=json.loads(row['update_refs']),
+                update_refs=parse_json_field(row['update_refs'], field_name='update_refs', record_ref=row['ref'], default=[]),
                 processed_count=row['processed_count'],
                 max_update_id=None,
-                started_at=_parse_dt(row['started_at']),
-                finished_at=_parse_dt(row['finished_at']),
+                started_at=parse_dt(row['started_at']),
+                finished_at=parse_dt(row['finished_at']),
                 error=row['error'],
             )
             for row in rows

@@ -162,6 +162,36 @@
       "description": "Build and smoke-test the call-baxter container over UDS",
       "category": "custom",
       "timeoutMs": 240000
+    },
+    "coverage": {
+      "run": [
+        "bash",
+        "-lc",
+        "./scripts/verify-coverage.sh"
+      ],
+      "description": "Run coverage ratchet gates for all Python packages",
+      "timeoutMs": 180000,
+      "category": "test"
+    },
+    "infra-todos": {
+      "run": [
+        "bash",
+        "-lc",
+        "./scripts/verify-infra-todos.sh"
+      ],
+      "description": "Check infra todo invariants",
+      "timeoutMs": 60000,
+      "category": "custom"
+    },
+    "qual-arch-todos": {
+      "run": [
+        "bash",
+        "-lc",
+        "./scripts/verify-qual-arch-todos.sh"
+      ],
+      "description": "Check quality and architecture todo invariants",
+      "timeoutMs": 60000,
+      "category": "custom"
     }
   }
 }
