@@ -60,3 +60,6 @@ bash "${ROOT}/scripts/verify-repo-hygiene.sh"
 
 echo "== documented commands =="
 bash "${ROOT}/scripts/verify-docs-commands.sh"
+
+echo "== coverage floors =="
+bash "${ROOT}/scripts/verify-coverage.sh"

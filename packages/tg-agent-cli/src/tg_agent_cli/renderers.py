@@ -13,7 +13,7 @@ def _normalize(value: Any) -> Any:
     if isinstance(value, BaseModel):
         return value.model_dump(mode='json')
     if is_dataclass(value) and not isinstance(value, type):
-        return asdict(cast(Any, value))
+        return _normalize(asdict(cast(Any, value)))
     if isinstance(value, datetime):
         return value.isoformat()
     if isinstance(value, list):
