@@ -6,12 +6,42 @@ import os
 
 import uvicorn
 from fastapi import Body, FastAPI, Header, HTTPException
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, CliApp, SettingsConfigDict
 
 from ..config import RuntimeFileConfig
 from ..models import ActionInvocation, EventEnvelope
+from ..rule_validation import dry_run_rule_source, save_rule_draft_source, validate_rule_source
 from ..runtime import RuntimeApp, build_runtime
+from ..ui import (
+    render_dashboard,
+    render_rule_detail_page,
+    render_rule_draft_detail_page,
+    render_rule_drafts_page,
+    render_rule_editor_page,
+    render_rules_page,
+)
+
+
+class RuleValidationPayload(BaseModel):
+    """Payload for validating a draft rule without saving it."""
+
+    source: str
+
+
+class RuleDryRunPayload(BaseModel):
+    """Payload for previewing whether a draft rule matches a sample event."""
+
+    source: str
+    event: dict[str, Any] = Field(default_factory=dict)
+
+
+class RuleDraftSavePayload(BaseModel):
+    """Payload for saving a validated draft rule without activating it."""
+
+    source: str
+    name: str | None = None
 
 
 class PollerPayload(BaseModel):
@@ -74,7 +104,7 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     ingress_token = os.getenv('CALL_BAXTER_INGRESS_TOKEN')
     app = FastAPI(
         title="Call Baxter Daemon",
-        version="0.2.0",
+        version="0.2.0",  # kept in sync with pyproject.toml
         description="Event-driven runtime with plugin system and rule engine",
     )
     app.state.runtime = runtime
@@ -82,6 +112,46 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     def rt() -> RuntimeApp:
         """Get the runtime instance from app state."""
         return app.state.runtime
+
+    # ============================================================================
+    # Read-only UI
+    # ============================================================================
+
+    @app.get("/ui", response_class=HTMLResponse, tags=["UI"])
+    def get_ui() -> str:
+        """Render the read-only Baxter Console dashboard."""
+        return render_dashboard(rt())
+
+    @app.get("/ui/rules", response_class=HTMLResponse, tags=["UI"])
+    def get_ui_rules() -> str:
+        """Render the read-only Baxter rules console."""
+        return render_rules_page(rt())
+
+    @app.get("/ui/rules/new", response_class=HTMLResponse, tags=["UI"])
+    def get_ui_new_rule() -> str:
+        """Render a draft-only rule editor with validation preview wiring."""
+        return render_rule_editor_page()
+
+    @app.get("/ui/rules/drafts", response_class=HTMLResponse, tags=["UI"])
+    def get_ui_rule_drafts() -> str:
+        """Render saved inactive rule drafts."""
+        return render_rule_drafts_page(Path(config_file).parent / "rule-drafts")
+
+    @app.get("/ui/rules/drafts/{draft_id}", response_class=HTMLResponse, tags=["UI"])
+    def get_ui_rule_draft_detail(draft_id: str) -> str:
+        """Render a read-only detail view for one inactive rule draft."""
+        rendered = render_rule_draft_detail_page(Path(config_file).parent / "rule-drafts", draft_id)
+        if rendered is None:
+            raise HTTPException(status_code=404, detail=f"unknown rule draft: {draft_id}")
+        return rendered
+
+    @app.get("/ui/rules/{rule_id}", response_class=HTMLResponse, tags=["UI"])
+    def get_ui_rule_detail(rule_id: str) -> str:
+        """Render a read-only detail view for a single rule."""
+        for rule in rt().list_rules():
+            if rule.get('id') == rule_id:
+                return render_rule_detail_page(rule)
+        raise HTTPException(status_code=404, detail=f'unknown rule: {rule_id}')
 
     # ============================================================================
     # Health and Status
@@ -110,6 +180,22 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     def get_rules() -> dict[str, Any]:
         """List active rules."""
         return {"items": rt().list_rules()}
+
+    @app.post("/v1/rules/validate", tags=["Rules"])
+    def post_validate_rule(payload: RuleValidationPayload) -> dict[str, Any]:
+        """Validate a draft rule YAML document without saving it."""
+        return validate_rule_source(payload.source)
+
+    @app.post("/v1/rules/dry-run", tags=["Rules"])
+    def post_dry_run_rule(payload: RuleDryRunPayload) -> dict[str, Any]:
+        """Preview whether a draft rule matches a sample event without saving it."""
+        return dry_run_rule_source(payload.source, payload.event)
+
+    @app.post("/v1/rules/drafts", tags=["Rules"])
+    def post_save_rule_draft(payload: RuleDraftSavePayload) -> dict[str, Any]:
+        """Save a validated draft rule without activating or reloading it."""
+        drafts_dir = Path(config_file).parent / "rule-drafts"
+        return save_rule_draft_source(payload.source, drafts_dir, payload.name)
 
     # ============================================================================
     # Context

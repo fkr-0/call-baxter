@@ -12,6 +12,8 @@ from ..refs import make_action_ref, make_event_ref
 
 
 class Database:
+    CURRENT_SCHEMA_VERSION = 1
+
     def __init__(self, database_url: str | Path):
         self.path = Path(database_url).expanduser().resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -29,7 +31,15 @@ class Database:
     def init_schema(self) -> None:
         schema = Path(__file__).with_name('schema.sql').read_text(encoding='utf-8')
         with self.connect() as conn:
+            version_row = conn.execute('PRAGMA user_version').fetchone()
+            existing_version = int(version_row[0]) if version_row is not None else 0
+            if existing_version > self.CURRENT_SCHEMA_VERSION:
+                raise RuntimeError(
+                    f'database schema version {existing_version} is newer than supported '
+                    f'version {self.CURRENT_SCHEMA_VERSION}'
+                )
             conn.executescript(schema)
+            conn.execute(f'PRAGMA user_version = {self.CURRENT_SCHEMA_VERSION}')
 
     def execute(self, sql: str, params: tuple[Any, ...] = ()) -> int:
         with self.connect() as conn:
@@ -170,7 +180,12 @@ class Database:
     def mark_schedule_run(self, name: str) -> None:
         self.execute('UPDATE schedules SET last_run_at = ?, updated_at = ? WHERE name = ?', (self.now(), self.now(), name))
 
+    _ALLOWED_TABLES = frozenset({'events', 'actions', 'schedules'})
+
     def table_count(self, table: str) -> int:
+        if table not in self._ALLOWED_TABLES:
+            raise ValueError(f'unknown table: {table!r}')
         row = self.query_one(f'SELECT COUNT(*) AS count FROM {table}')
-        assert row is not None
+        if row is None:
+            return 0
         return int(row['count'])

@@ -10,22 +10,21 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+dist/
+build/
 
 # Local environments and secrets
 .env
 .env.*
 !.env.example
+*.env
+!*.env.example
 **/.venv/
+.venv-e2e/
+wordpress.env
 
 # Runtime/deploy state
 infra/run/
 infra/data/
 infra/caddy_data/
 infra/caddy_config/
-
-# Extra local environments and secret-like env files
-.venv-e2e/
-wordpress.env
-*.env
-!*.env.example
-

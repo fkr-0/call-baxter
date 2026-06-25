@@ -84,3 +84,33 @@ def test_webhook_and_poll_alias_routes(tmp_path: Path) -> None:
     assert resp.status_code == 200
     resp2 = client.post('/v1/poll/system.heartbeat', json={'config': {'message': 'poll'}})
     assert resp2.status_code == 200
+
+
+def test_daemon_serves_read_only_console_dashboard(tmp_path: Path) -> None:
+    rules_dir = tmp_path / 'rules.d'
+    rules_dir.mkdir()
+    config_path = tmp_path / 'config.yml'
+    config_path.write_text(
+        '\n'.join(
+            [
+                'plugins:',
+                '  - call_baxter.plugins.system',
+                f'rules_dir: {rules_dir}',
+                'schedules: []',
+            ]
+        ),
+        encoding='utf-8',
+    )
+    app = create_app(str(config_path), str(tmp_path / 'cb.db'))
+    client = TestClient(app)
+
+    response = client.get('/ui')
+
+    assert response.status_code == 200
+    assert response.headers['content-type'].startswith('text/html')
+    html = response.text
+    assert 'Baxter Console' in html
+    for section in ['Health', 'Plugins', 'Rules', 'Events', 'Actions', 'Pollers', 'Schedules']:
+        assert section in html
+    assert 'call_baxter.plugins.system' in html
+    assert 'system.heartbeat' in html

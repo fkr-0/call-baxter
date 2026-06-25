@@ -108,7 +108,8 @@ def create_app(
         base_dir=Path(media_base_dir or base_settings.media.base_dir),
     )
     hooks = HookRegistry()
-    app = FastAPI(title='tg-agent-cli-daemon', version='0.2.0')
+    from .. import __version__
+    app = FastAPI(title='tg-agent-cli-daemon', version=__version__)
 
     def api_client() -> TelegramBotApi | None:
         return TelegramBotApi(base_settings.bot_token, base_settings.api_base) if base_settings.bot_token else None

@@ -64,5 +64,5 @@ def render_auto(value: Any, fmt: str) -> str:
     if isinstance(value, list):
         return '\n'.join(str(item) for item in value)
     if isinstance(value, BaseModel):
-        return render_json(value) if fmt in {'table', 'short'} else render_auto(value, fmt)
+        return render_json(value)
     return str(value)

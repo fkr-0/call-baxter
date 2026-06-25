@@ -20,7 +20,7 @@ RUN groupadd --system --gid 10001 call-baxter \
 USER call-baxter
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD call-baxter --daemon-url http+unix:///srv/run/cb.sock health >/dev/null || exit 1
+    CMD call-baxter --config-file /srv/config/call-baxter.yml --daemon-url http+unix:///srv/run/cb.sock health >/dev/null || exit 1
 
 ENTRYPOINT ["/usr/local/bin/call-baxter-container"]
 CMD ["--config-file", "/srv/config/call-baxter.yml", "--database-url", "/srv/data/cb.db", "--uds", "/srv/run/cb.sock"]

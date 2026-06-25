@@ -9,6 +9,9 @@ Monorepo layout:
 - `packages/tg-agent-cli`:
   - Telegram projection/index database and CLI
   - browse chats, messages, callbacks, media, and action history from `tg.db`
+- `packages/wordpress-plugin`:
+  - WordPress bridge plugin for mirroring Telegram events into WordPress posts
+  - idempotent media upload, hashtag routing, and gallery support
 - `infra`:
   - Docker/Compose and Caddy deployment assets
 - `rules.d`:

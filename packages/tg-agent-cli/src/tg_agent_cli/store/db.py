@@ -12,6 +12,8 @@ from ..refs import make_action_ref
 
 
 class Database:
+    CURRENT_SCHEMA_VERSION = 1
+
     def __init__(self, database_url: str | Path):
         self.path = resolve_database_path(str(database_url))
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -30,7 +32,15 @@ class Database:
     def init_schema(self) -> None:
         schema_path = Path(__file__).with_name('schema.sql')
         with self.connect() as conn:
+            version_row = conn.execute('PRAGMA user_version').fetchone()
+            existing_version = int(version_row[0]) if version_row is not None else 0
+            if existing_version > self.CURRENT_SCHEMA_VERSION:
+                raise RuntimeError(
+                    f'database schema version {existing_version} is newer than supported '
+                    f'version {self.CURRENT_SCHEMA_VERSION}'
+                )
             conn.executescript(schema_path.read_text(encoding='utf-8'))
+            conn.execute(f'PRAGMA user_version = {self.CURRENT_SCHEMA_VERSION}')
 
     def execute(self, sql: str, params: tuple[Any, ...] = ()) -> int:
         with self.connect() as conn:
@@ -109,7 +119,16 @@ class Database:
             (1 if ok else 0, json.dumps(response) if response is not None else None, error, self.now(), ref),
         )
 
+    _ALLOWED_TABLES = frozenset({
+        'tg_bots', 'tg_chats', 'tg_users', 'tg_messages', 'tg_updates',
+        'tg_callbacks', 'tg_media', 'tg_webhook_snapshots', 'tg_actions',
+        'tg_poll_schedules', 'tg_poll_runs',
+    })
+
     def table_count(self, table: str) -> int:
+        if table not in self._ALLOWED_TABLES:
+            raise ValueError(f'unknown table: {table!r}')
         row = self.query_one(f'SELECT COUNT(*) AS count FROM {table}')
-        assert row is not None
+        if row is None:
+            return 0
         return int(row['count'])

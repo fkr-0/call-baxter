@@ -90,14 +90,25 @@ class LocalRuntimeClient:
 
 class HttpRuntimeClient:
     def __init__(self, base_url: str):
-        self.base_url = base_url.rstrip('/')
+        self.transport_socket_path: str | None = None
+        if base_url.startswith('http+unix://'):
+            self.transport_socket_path = base_url.removeprefix('http+unix://')
+            self.base_url = 'http://call-baxter'
+        else:
+            self.base_url = base_url.rstrip('/')
+
+    def _client(self) -> httpx.Client:
+        if self.transport_socket_path is not None:
+            transport = httpx.HTTPTransport(uds=self.transport_socket_path)
+            return httpx.Client(base_url=self.base_url, transport=transport)
+        return httpx.Client(base_url=self.base_url)
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        with httpx.Client(base_url=self.base_url) as client:
+        with self._client() as client:
             return client.get(path, params=params).json()
 
     def _post(self, path: str, payload: dict[str, Any] | None = None) -> Any:
-        with httpx.Client(base_url=self.base_url) as client:
+        with self._client() as client:
             return client.post(path, json=payload or {}).json()
 
     def health(self) -> dict[str, Any]:

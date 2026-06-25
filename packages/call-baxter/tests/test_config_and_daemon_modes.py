@@ -74,3 +74,12 @@ def test_uvicorn_kwargs_prefer_unix_socket() -> None:
     kwargs = _uvicorn_kwargs(host='127.0.0.1', port=8943, uds='/srv/run/cb.sock')
 
     assert kwargs == {'uds': '/srv/run/cb.sock'}
+
+
+def test_http_runtime_client_uses_unix_socket_transport() -> None:
+    from call_baxter.client import HttpRuntimeClient
+
+    client = HttpRuntimeClient('http+unix:///srv/run/cb.sock')
+
+    assert client.base_url == 'http://call-baxter'
+    assert client.transport_socket_path == '/srv/run/cb.sock'

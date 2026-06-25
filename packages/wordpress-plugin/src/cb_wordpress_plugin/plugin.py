@@ -6,7 +6,8 @@ from dataclasses import dataclass
 import html
 from typing import Any, Callable
 
-from .models import ActionDefinition, ActionInvocation, ActionResult, ContextFieldSpec, ContextSpec
+from call_baxter.context import ContextFieldSpec, ContextSpec
+from call_baxter.models import ActionDefinition, ActionInvocation, ActionResult
 from .parser import (
     build_slug_from_text,
     build_title_from_text,
