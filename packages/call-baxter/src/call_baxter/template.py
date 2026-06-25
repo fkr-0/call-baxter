@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .models import ActionResult, EventEnvelope
+
+_TEMPLATE_PATTERN = re.compile(r'\{\{\s*([^}]+?)\s*\}\}')
 
 
 def render_payload(value: Any, event: EventEnvelope, result: ActionResult | None = None) -> Any:
@@ -40,19 +43,25 @@ def _render_exact(value: str, event: EventEnvelope, result: ActionResult | None)
 
 
 def _render_string(value: str, event: EventEnvelope, result: ActionResult | None) -> str:
-    out = value
-    replacements = {
-        '{{ event.kind }}': event.kind,
-        '{{ event.source }}': event.source,
-        '{{ event.subject_ref }}': event.subject_ref or '',
-    }
-    for key, repl in replacements.items():
-        out = out.replace(key, str(repl))
-    for attr_key, attr_val in event.attrs.items():
-        out = out.replace(f'{{{{ event.attrs.{attr_key} }}}}', str(attr_val))
-    if result is not None:
-        out = out.replace('{{ result.code }}', result.code)
-        out = out.replace('{{ result.message }}', result.message or '')
-        for key, val in result.outputs.items():
-            out = out.replace(f'{{{{ result.outputs.{key} }}}}', str(val))
-    return out
+    def _replace(match: re.Match[str]) -> str:
+        key = match.group(1).strip()
+        if key == 'event.kind':
+            return str(event.kind)
+        if key == 'event.source':
+            return str(event.source)
+        if key == 'event.subject_ref':
+            return str(event.subject_ref or '')
+        if key.startswith('event.attrs.'):
+            attr_key = key[len('event.attrs.'):]
+            return str(event.attrs.get(attr_key, match.group(0)))
+        if result is not None:
+            if key == 'result.code':
+                return result.code
+            if key == 'result.message':
+                return str(result.message or '')
+            if key.startswith('result.outputs.'):
+                out_key = key[len('result.outputs.'):]
+                return str(result.outputs.get(out_key, match.group(0)))
+        return match.group(0)
+
+    return _TEMPLATE_PATTERN.sub(_replace, value)

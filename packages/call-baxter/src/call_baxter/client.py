@@ -32,6 +32,8 @@ class RuntimeClient(Protocol):
 
 
 class LocalRuntimeClient:
+    """In-process client wrapper around a ``RuntimeApp`` instance."""
+
     def __init__(self, runtime: RuntimeApp):
         self.runtime = runtime
 
@@ -89,6 +91,8 @@ class LocalRuntimeClient:
 
 
 class HttpRuntimeClient:
+    """HTTP client for the daemon API over TCP or a Unix domain socket."""
+
     def __init__(self, base_url: str):
         self.transport_socket_path: str | None = None
         if base_url.startswith('http+unix://'):
@@ -96,20 +100,33 @@ class HttpRuntimeClient:
             self.base_url = 'http://call-baxter'
         else:
             self.base_url = base_url.rstrip('/')
+        self._http_client: httpx.Client | None = None
 
     def _client(self) -> httpx.Client:
-        if self.transport_socket_path is not None:
-            transport = httpx.HTTPTransport(uds=self.transport_socket_path)
-            return httpx.Client(base_url=self.base_url, transport=transport)
-        return httpx.Client(base_url=self.base_url)
+        if self._http_client is None:
+            if self.transport_socket_path is not None:
+                transport = httpx.HTTPTransport(uds=self.transport_socket_path)
+                self._http_client = httpx.Client(base_url=self.base_url, transport=transport)
+            else:
+                self._http_client = httpx.Client(base_url=self.base_url)
+        return self._http_client
+
+    def close(self) -> None:
+        if self._http_client is not None:
+            self._http_client.close()
+            self._http_client = None
+
+    def __enter__(self) -> HttpRuntimeClient:
+        return self
+
+    def __exit__(self, *args: Any) -> None:
+        self.close()
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        with self._client() as client:
-            return client.get(path, params=params).json()
+        return self._client().get(path, params=params).json()
 
     def _post(self, path: str, payload: dict[str, Any] | None = None) -> Any:
-        with self._client() as client:
-            return client.post(path, json=payload or {}).json()
+        return self._client().post(path, json=payload or {}).json()
 
     def health(self) -> dict[str, Any]:
         return self._get('/v1/health')
@@ -164,6 +181,7 @@ class HttpRuntimeClient:
 
 
 def build_client(config_file: str | Path, database_url: str | Path | None = None, daemon_url: str | None = None) -> RuntimeClient:
+    """Build a local or HTTP-backed runtime client from config."""
     if daemon_url:
         return HttpRuntimeClient(daemon_url)
     config = RuntimeFileConfig.load(config_file)
@@ -172,5 +190,6 @@ def build_client(config_file: str | Path, database_url: str | Path | None = None
 
 
 def load_payload_file(path: str | Path) -> dict[str, Any]:
+    """Load a JSON payload file used by CLI ingress and event commands."""
     raw = Path(path).read_text(encoding='utf-8')
     return json.loads(raw)

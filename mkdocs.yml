@@ -62,3 +62,4 @@ nav:
       - Overview: cb-wordpress-plugin/overview.md
       - Architecture: cb-wordpress-plugin/architecture.md
       - call-baxter Integration: cb-wordpress-plugin/call-baxter-integration.md
+      - E2E Tutorial: cb-wordpress-plugin/e2e-telegram-webhook-to-wordpress.md

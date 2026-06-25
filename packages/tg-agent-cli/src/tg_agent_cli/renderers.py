@@ -37,7 +37,7 @@ def render_short_messages(items: list[BaseModel]) -> str:
         data = item.model_dump(mode='json')
         preview = data.get('text_preview') or data.get('text') or data.get('caption') or ''
         when = data.get('date') or ''
-        lines.append(f"{data['ref']}\t{when}\t{preview}".rstrip())
+        lines.append(f"{data.get('ref', '')}\t{when}\t{preview}".rstrip())
     return '\n'.join(lines)
 
 
@@ -46,7 +46,7 @@ def render_short_chats(items: list[BaseModel]) -> str:
     for item in items:
         data = item.model_dump(mode='json')
         label = data.get('title') or data.get('username') or data.get('first_name') or ''
-        lines.append(f"{data['ref']}\t{data['type']}\t{label}".rstrip())
+        lines.append(f"{data.get('ref', '')}\t{data.get('type', '')}\t{label}".rstrip())
     return '\n'.join(lines)
 
 

@@ -14,12 +14,17 @@ def load_plugins(
     discover_entry_points: bool = False,
     entry_point_groups: list[str] | None = None,
 ) -> list[str]:
+    """Import and register configured plugins plus optional entry points."""
     loaded: list[str] = []
     for plugin in plugins:
-        mod = importlib.import_module(plugin.module)
+        try:
+            mod = importlib.import_module(plugin.module)
+        except (ModuleNotFoundError, ImportError) as exc:
+            raise ImportError(f'failed to import plugin {plugin.module!r}: {exc}') from exc
         register = getattr(mod, 'register', None)
         if callable(register):
-            if len(inspect.signature(register).parameters) >= 2:
+            params = inspect.signature(register).parameters
+            if len(params) >= 2:
                 register(registry, plugin.config)
             else:
                 register(registry)

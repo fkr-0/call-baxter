@@ -81,8 +81,13 @@ class RuntimeApp:
                 with ThreadPoolExecutor(max_workers=len(rule.actions)) as pool:
                     futures = [pool.submit(self._run_action_chain, action, event) for action in rule.actions]
                     for fut in futures:
-                        refs, _ok = fut.result()
+                        try:
+                            refs, ok = fut.result()
+                        except Exception:
+                            refs, ok = [], False
                         action_refs.extend(refs)
+                        if not ok and rule.stop_on_error:
+                            break
             else:
                 for action in rule.actions:
                     refs, ok = self._run_action_chain(action, event)
@@ -126,7 +131,10 @@ class RuntimeApp:
             raise KeyError(f'unknown ingress: {name}')
         refs: list[str] = []
         for event in handler(payload):
-            refs.append(self.publish_event(event).event_ref)
+            try:
+                refs.append(self.publish_event(event).event_ref)
+            except Exception as exc:
+                refs.append(f'error:{exc}')
         return IngressResult(ingress_name=name, emitted_refs=refs)
 
     def run_poller(self, name: str, config: dict[str, Any] | None = None) -> PollerRunResult:
@@ -135,7 +143,10 @@ class RuntimeApp:
             raise KeyError(f'unknown poller: {name}')
         refs: list[str] = []
         for event in handler(config or {}):
-            refs.append(self.publish_event(event).event_ref)
+            try:
+                refs.append(self.publish_event(event).event_ref)
+            except Exception as exc:
+                refs.append(f'error:{exc}')
         return PollerRunResult(poller_name=name, emitted_refs=refs)
 
     def sync_schedules(self) -> list[dict[str, Any]]:
@@ -147,9 +158,13 @@ class RuntimeApp:
         due = self.db.due_schedules(self.db.now())
         results: list[dict[str, Any]] = []
         for schedule in due:
-            run = self.run_poller(schedule['poller'], schedule['config'])
-            self.db.mark_schedule_run(schedule['name'])
-            results.append({'name': schedule['name'], 'poller': schedule['poller'], 'emitted_refs': run.emitted_refs})
+            try:
+                run = self.run_poller(schedule['poller'], schedule['config'])
+                self.db.mark_schedule_run(schedule['name'])
+                results.append({'name': schedule['name'], 'poller': schedule['poller'], 'emitted_refs': run.emitted_refs})
+            except Exception as exc:
+                self.db.mark_schedule_run(schedule['name'])
+                results.append({'name': schedule['name'], 'poller': schedule['poller'], 'error': str(exc)})
         return results
 
     def list_events(self, kind: str | None = None) -> list[dict[str, Any]]:
@@ -172,13 +187,17 @@ class RuntimeApp:
 
     def event_context(self, kind: str | None = None) -> list[dict[str, Any]] | dict[str, Any]:
         if kind is not None:
-            definition = self.registry.event_definitions[kind]
+            definition = self.registry.event_definitions.get(kind)
+            if definition is None:
+                raise KeyError(f'unknown event kind: {kind}')
             return definition.model_dump()
         return [definition.model_dump() for definition in self.registry.event_definitions.values()]
 
     def action_context(self, kind: str | None = None) -> list[dict[str, Any]] | dict[str, Any]:
         if kind is not None:
-            definition = self.registry.action_definitions[kind]
+            definition = self.registry.action_definitions.get(kind)
+            if definition is None:
+                raise KeyError(f'unknown action kind: {kind}')
             return definition.model_dump()
         return [definition.model_dump() for definition in self.registry.action_definitions.values()]
 

@@ -58,6 +58,8 @@ def parse_ref(raw: str) -> ParsedRef:
     if kind in {'chat', 'user'}:
         return ParsedRef(kind=kind, raw=raw, parts=(int(rest),))
     if kind == 'msg':
+        if '/' not in rest:
+            raise RefError(f'Malformed msg ref (expected msg:<chat_id>/<message_id>): {raw}')
         chat_id, message_id = rest.split('/', 1)
         return ParsedRef(kind=kind, raw=raw, parts=(int(chat_id), int(message_id)))
     raise RefError(f'Unsupported ref: {raw}')

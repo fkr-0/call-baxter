@@ -25,6 +25,9 @@ class Database:
         try:
             yield conn
             conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 
@@ -157,12 +160,16 @@ class Database:
 
     def due_schedules(self, now_iso: str) -> list[dict[str, Any]]:
         now = datetime.fromisoformat(now_iso)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
         rows = self.query_all('SELECT * FROM schedules WHERE enabled = 1 ORDER BY name ASC')
         due: list[dict[str, Any]] = []
         for row in rows:
             last_run_at = row['last_run_at']
             if last_run_at is not None:
                 last_run = datetime.fromisoformat(last_run_at)
+                if last_run.tzinfo is None:
+                    last_run = last_run.replace(tzinfo=timezone.utc)
                 elapsed = (now - last_run).total_seconds()
                 if elapsed < int(row['interval_seconds']):
                     continue

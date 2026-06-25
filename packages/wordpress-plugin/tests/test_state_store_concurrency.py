@@ -2,8 +2,19 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import threading
+from pathlib import Path
+import sqlite3
 
+import cb_wordpress_plugin.state as state_module
 from cb_wordpress_plugin.state import PublicationStateStore
+
+
+class TrackingConnection(sqlite3.Connection):
+    close_count = 0
+
+    def close(self) -> None:
+        type(self).close_count += 1
+        super().close()
 
 
 def test_stage_payload_is_atomic_under_concurrent_group_arrivals(tmp_path) -> None:
@@ -51,3 +62,29 @@ def test_wait_for_mapping_returns_value_when_written(tmp_path) -> None:
         timer.join()
 
     assert value == 777
+
+
+def test_state_store_closes_sqlite_connections_after_each_operation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    TrackingConnection.close_count = 0
+    real_connect = state_module.sqlite3.connect
+
+    def tracking_connect(path: str | Path, *args: object, **kwargs: object) -> sqlite3.Connection:
+        return real_connect(path, *args, factory=TrackingConnection, **kwargs)
+
+    monkeypatch.setattr(state_module.sqlite3, "connect", tracking_connect)
+
+    store = PublicationStateStore(tmp_path / "wp-state.db")
+    store.stage_payload(
+        "tg-media-group:-1001:mg-1",
+        {"message": {"message_id": 101, "date": 1710000000}},
+        due_at=300.0,
+    )
+    assert store.get("tg-media-group:-1001:mg-1") is not None
+    store.put_mapping("msg:-1001/101", 701, now_epoch=300.0)
+    assert store.get_mapping("msg:-1001/101") == 701
+    assert store.wait_for_mapping("msg:-1001/101", timeout_seconds=0) == 701
+    store.delete("tg-media-group:-1001:mg-1")
+
+    assert TrackingConnection.close_count == 7

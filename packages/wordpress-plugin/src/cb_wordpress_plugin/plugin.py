@@ -19,6 +19,7 @@ from .parser import (
     extract_message_text,
     render_body_html_from_payload,
     resolve_message,
+    text_to_html,
 )
 from .state import PublicationStateStore
 from .wordpress_client import WordPressClient
@@ -322,7 +323,7 @@ def _build_content_html(payloads: list[dict[str, Any]], combined_text: str) -> s
     body_html_parts = [part for part in body_html_parts if part != '<p></p>']
     if body_html_parts:
         return ''.join(body_html_parts)
-    return '<p></p>' if not combined_text.strip() else '<p></p>'
+    return text_to_html(combined_text) if combined_text.strip() else '<p></p>'
 
 
 def _resolve_status(hashtags: list[str], args: dict[str, Any], config: dict[str, Any]) -> str:
@@ -370,15 +371,23 @@ def _resolve_tag_ids(client: WordPressClient, hashtags: list[str], args: dict[st
 def _to_int_list(value: Any) -> list[int] | None:
     if value is None:
         return None
-    return [int(item) for item in value]
+    if isinstance(value, (list, tuple)):
+        return [int(item) for item in value]
+    return [int(value)]
 
 
 def _build_client(config: dict[str, Any], args: dict[str, Any]) -> WordPressClient:
-    base_url = str(args.get('base_url') or config['base_url'])
-    username = str(args.get('username') or config['username'])
-    app_password = str(args.get('app_password') or config['app_password'])
+    base_url = args.get('base_url') or config.get('base_url')
+    username = args.get('username') or config.get('username')
+    app_password = args.get('app_password') or config.get('app_password')
+    if not base_url:
+        raise ValueError("WordPress 'base_url' must be provided in args or plugin config")
+    if not username:
+        raise ValueError("WordPress 'username' must be provided in args or plugin config")
+    if not app_password:
+        raise ValueError("WordPress 'app_password' must be provided in args or plugin config")
     transport = args.get('http_transport') or config.get('http_transport')
-    return WordPressClient(base_url=base_url, username=username, app_password=app_password, transport=transport)
+    return WordPressClient(base_url=str(base_url), username=str(username), app_password=str(app_password), transport=transport)
 
 
 def _build_gateway(config: dict[str, Any], args: dict[str, Any]) -> TelegramFileGateway | None:

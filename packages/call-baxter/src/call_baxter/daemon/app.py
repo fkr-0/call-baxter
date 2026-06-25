@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 from pathlib import Path
 from typing import Any
 import os
@@ -75,7 +76,7 @@ def _require_ingress_auth(authorization: str | None, expected_token: str | None)
     provided = _read_bearer_token(authorization)
     if provided is None:
         raise HTTPException(status_code=401, detail='Missing bearer token')
-    if provided != expected_token:
+    if not hmac.compare_digest(provided, expected_token):
         raise HTTPException(status_code=403, detail='Invalid token')
 
 
@@ -165,7 +166,10 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     @app.post("/v1/reload", tags=["Health"])
     def post_reload() -> Any:
         """Reload daemon - re-read config, reload plugins, etc."""
-        return rt().reload()
+        try:
+            return rt().reload()
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f'reload failed: {exc}') from exc
 
     # ============================================================================
     # Plugins and Rules
@@ -368,4 +372,4 @@ def main(argv: list[str] | None = None) -> None:
     """Main entry point for the Call Baxter daemon."""
     if not argv:
         argv = ["--help"]
-    CliApp.run(DaemonSettings)
+    CliApp.run(DaemonSettings, cli_args=argv)

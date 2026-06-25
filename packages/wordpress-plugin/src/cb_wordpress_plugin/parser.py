@@ -206,7 +206,9 @@ def _extract_body_segment(text: str) -> tuple[str, int]:
     while body.startswith('\n'):
         body = body[1:]
         first_nonempty_index += 1
-    return body.strip(), first_nonempty_index
+    stripped_body = body.lstrip()
+    first_nonempty_index += len(body) - len(stripped_body)
+    return stripped_body.strip(), first_nonempty_index
 
 
 def _adjust_entities_for_body(entities: list[dict[str, Any]], body_offset: int, body_length: int) -> list[dict[str, Any]]:

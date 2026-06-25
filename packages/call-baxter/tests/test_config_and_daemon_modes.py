@@ -1,9 +1,20 @@
+import json
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
+import sys
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 
-from call_baxter.config import RuntimeFileConfig
+import call_baxter.plugin_loader as plugin_loader
+from call_baxter.client import HttpRuntimeClient, build_client, load_payload_file
+from call_baxter.config import PluginSpec, RuntimeFileConfig
 from call_baxter.daemon.app import _uvicorn_kwargs, create_app
+from call_baxter.models import ActionInvocation, EventEnvelope
+from call_baxter.plugin_loader import load_plugins
+from call_baxter.registry import Registry
+from call_baxter.runtime import RuntimeApp
 
 
 def test_runtime_file_config_expands_env_variables(tmp_path: Path, monkeypatch) -> None:
@@ -77,9 +88,197 @@ def test_uvicorn_kwargs_prefer_unix_socket() -> None:
 
 
 def test_http_runtime_client_uses_unix_socket_transport() -> None:
-    from call_baxter.client import HttpRuntimeClient
-
     client = HttpRuntimeClient('http+unix:///srv/run/cb.sock')
 
     assert client.base_url == 'http://call-baxter'
     assert client.transport_socket_path == '/srv/run/cb.sock'
+
+
+def test_load_plugins_passes_config_to_two_arg_register() -> None:
+    module = ModuleType("tests.fake_plugin_with_config")
+    calls: list[tuple[Registry, dict[str, object]]] = []
+
+    def register(registry: Registry, config: dict[str, object]) -> None:
+        calls.append((registry, config))
+
+    module.register = register  # type: ignore[attr-defined]
+    sys.modules[module.__name__] = module
+
+    registry = Registry()
+    loaded = load_plugins(registry, [PluginSpec(module=module.__name__, config={"enabled": True})])
+
+    assert loaded == [module.__name__]
+    assert calls == [(registry, {"enabled": True})]
+
+
+def test_load_plugins_supports_configless_register() -> None:
+    module = ModuleType("tests.fake_plugin_no_config")
+    calls: list[Registry] = []
+
+    def register(registry: Registry) -> None:
+        calls.append(registry)
+
+    module.register = register  # type: ignore[attr-defined]
+    sys.modules[module.__name__] = module
+
+    registry = Registry()
+    loaded = load_plugins(registry, [PluginSpec(module=module.__name__)])
+
+    assert loaded == [module.__name__]
+    assert calls == [registry]
+
+
+def test_load_plugins_discovers_entry_points(monkeypatch: pytest.MonkeyPatch) -> None:
+    registry = Registry()
+    discovered: list[Registry] = []
+
+    def discovered_plugin(arg: Registry) -> None:
+        discovered.append(arg)
+
+    class FakeEntryPoints:
+        def select(self, *, group: str) -> list[SimpleNamespace]:
+            assert group == "call_baxter.plugins"
+            return [SimpleNamespace(name="wordpress", load=lambda: discovered_plugin)]
+
+    monkeypatch.setattr(plugin_loader, "entry_points", lambda: FakeEntryPoints())
+
+    loaded = load_plugins(registry, [], discover_entry_points=True)
+
+    assert loaded == ["call_baxter.plugins:wordpress"]
+    assert discovered == [registry]
+
+
+def test_load_plugins_wraps_import_errors() -> None:
+    registry = Registry()
+
+    with pytest.raises(ImportError, match="failed to import plugin"):
+        load_plugins(registry, [PluginSpec(module="tests.missing_plugin")])
+
+
+def test_http_runtime_client_maps_endpoints() -> None:
+    seen: list[tuple[str, str, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        query = request.url.query.decode() if isinstance(request.url.query, bytes) else request.url.query
+        seen.append((request.method, request.url.path, query or None))
+        if request.url.path == "/v1/health":
+            return httpx.Response(200, json={"ok": True})
+        if request.url.path == "/v1/plugins":
+            return httpx.Response(200, json={"items": ["call_baxter.plugins.system"]})
+        if request.url.path == "/v1/rules":
+            return httpx.Response(200, json={"items": [{"id": "r1"}]})
+        if request.url.path == "/v1/context/events":
+            return httpx.Response(200, json={"kind": "telegram.message.new"})
+        if request.url.path == "/v1/context/actions":
+            return httpx.Response(200, json={"kind": "wordpress.create_post"})
+        if request.url.path == "/v1/events":
+            return httpx.Response(200, json={"items": [{"kind": "telegram.message.new"}]})
+        if request.url.path == "/v1/actions":
+            return httpx.Response(200, json={"items": [{"kind": "wordpress.create_post"}]})
+        if request.url.path == "/v1/ingress":
+            return httpx.Response(200, json={"items": [{"name": "telegram.update"}]})
+        if request.url.path == "/v1/pollers":
+            return httpx.Response(200, json={"items": [{"name": "system.heartbeat"}]})
+        if request.url.path == "/v1/schedules":
+            return httpx.Response(200, json={"items": [{"name": "heartbeat"}]})
+        if request.url.path == "/v1/reload":
+            return httpx.Response(200, json={"reloaded": True})
+        if request.url.path == "/v1/events/publish":
+            payload = json.loads(request.content.decode())
+            return httpx.Response(200, json={"event_ref": "evt:1", "payload_kind": payload["kind"]})
+        if request.url.path == "/v1/actions/execute":
+            payload = json.loads(request.content.decode())
+            return httpx.Response(200, json={"action_ref": "act:1", "payload_kind": payload["kind"]})
+        if request.url.path == "/v1/ingress/telegram.update":
+            return httpx.Response(200, json={"ingress_name": "telegram.update", "emitted_refs": ["evt:1"]})
+        if request.url.path == "/v1/pollers/system.heartbeat/run":
+            return httpx.Response(200, json={"poller_name": "system.heartbeat", "emitted_refs": ["evt:2"]})
+        if request.url.path == "/v1/schedules/sync":
+            return httpx.Response(200, json={"items": [{"name": "heartbeat"}]})
+        if request.url.path == "/v1/schedules/run-due":
+            return httpx.Response(200, json={"items": [{"name": "heartbeat", "emitted_refs": ["evt:2"]}]})
+        raise AssertionError(f"unexpected request: {request.method} {request.url}")
+
+    client = HttpRuntimeClient("http://call-baxter")
+    client._http_client = httpx.Client(base_url=client.base_url, transport=httpx.MockTransport(handler))
+
+    event = EventEnvelope.model_validate(
+        {
+            "source": "telegram",
+            "kind": "telegram.message.new",
+            "occurred_at": "2026-06-25T00:00:00Z",
+            "attrs": {"text": "hello"},
+        }
+    )
+    action = ActionInvocation(kind="wordpress.create_post", args={"title": "T", "content_html": "<p>x</p>"})
+
+    assert client.health() == {"ok": True}
+    assert client.reload() == {"reloaded": True}
+    assert client.list_plugins() == ["call_baxter.plugins.system"]
+    assert client.list_rules() == [{"id": "r1"}]
+    assert client.event_context("telegram.message.new") == {"kind": "telegram.message.new"}
+    assert client.action_context("wordpress.create_post") == {"kind": "wordpress.create_post"}
+    assert client.list_events("telegram.message.new") == [{"kind": "telegram.message.new"}]
+    assert client.list_actions("wordpress.create_post") == [{"kind": "wordpress.create_post"}]
+    assert client.publish_event(event) == {"event_ref": "evt:1", "payload_kind": "telegram.message.new"}
+    assert client.execute_action(action) == {"action_ref": "act:1", "payload_kind": "wordpress.create_post"}
+    assert client.list_ingress() == [{"name": "telegram.update"}]
+    assert client.run_ingress("telegram.update", {"update_id": 1}) == {
+        "ingress_name": "telegram.update",
+        "emitted_refs": ["evt:1"],
+    }
+    assert client.list_pollers() == [{"name": "system.heartbeat"}]
+    assert client.run_poller("system.heartbeat", {"message": "tick"}) == {
+        "poller_name": "system.heartbeat",
+        "emitted_refs": ["evt:2"],
+    }
+    assert client.list_schedules() == [{"name": "heartbeat"}]
+    assert client.sync_schedules() == [{"name": "heartbeat"}]
+    assert client.run_due_schedules() == [{"name": "heartbeat", "emitted_refs": ["evt:2"]}]
+
+    assert ("GET", "/v1/events", "kind=telegram.message.new") in seen
+    assert ("GET", "/v1/actions", "kind=wordpress.create_post") in seen
+
+    client.close()
+    assert client._http_client is None
+
+
+def test_build_client_returns_http_client_when_daemon_url_is_given(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yml"
+    config_path.write_text("plugins: []\nrules_dir: rules.d\n", encoding="utf-8")
+
+    client = build_client(config_path, daemon_url="http://127.0.0.1:8943")
+
+    assert isinstance(client, HttpRuntimeClient)
+
+
+def test_build_client_returns_local_runtime_client_for_local_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import call_baxter.client as client_module
+
+    config_path = tmp_path / "config.yml"
+    rules_dir = tmp_path / "rules.d"
+    rules_dir.mkdir()
+    config_path.write_text(f"plugins: []\nrules_dir: {rules_dir}\nschedules: []\n", encoding="utf-8")
+
+    captured: dict[str, object] = {}
+
+    def fake_build_runtime(config: RuntimeFileConfig, database_url: str | Path) -> RuntimeApp:
+        captured["config"] = config
+        captured["database_url"] = database_url
+        return object()  # type: ignore[return-value]
+
+    monkeypatch.setattr(client_module, "build_runtime", fake_build_runtime)
+
+    client = build_client(config_path)
+
+    assert captured["database_url"] == tmp_path / "call-baxter.db"
+    assert client.runtime is not None
+
+
+def test_load_payload_file_reads_json_payload(tmp_path: Path) -> None:
+    payload_path = tmp_path / "payload.json"
+    payload_path.write_text('{"update_id": 1, "message": {"text": "hello"}}', encoding="utf-8")
+
+    assert load_payload_file(payload_path) == {"update_id": 1, "message": {"text": "hello"}}

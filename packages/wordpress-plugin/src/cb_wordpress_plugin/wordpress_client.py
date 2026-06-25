@@ -27,10 +27,7 @@ class WordPressClient:
 
     def _is_json_response(self, response: httpx.Response) -> bool:
         content_type = response.headers.get('content-type', '').lower()
-        if 'application/json' in content_type:
-            return True
-        body = response.text.lstrip()
-        return body.startswith('{') or body.startswith('[')
+        return 'application/json' in content_type
 
     def _request_json(
         self,
@@ -59,6 +56,7 @@ class WordPressClient:
                 content=content,
                 timeout=timeout,
             )
+            response.raise_for_status()
             if not self._is_json_response(response):
                 response = client.request(
                     method,
@@ -69,7 +67,7 @@ class WordPressClient:
                     content=content,
                     timeout=timeout,
                 )
-            response.raise_for_status()
+                response.raise_for_status()
             return response.json()
 
     def upload_media(self, *, filename: str, content_type: str, data: bytes) -> WPMediaResponse:
@@ -91,7 +89,7 @@ class WordPressClient:
         featured_media_id: int | None = None,
         categories: list[int] | None = None,
         tags: list[int] | None = None,
-        post_type: str = 'posts',
+        post_type: str = 'post',
     ) -> WPPostResponse:
         payload: dict[str, Any] = {'title': title, 'content': content_html, 'status': status}
         if slug:
@@ -118,7 +116,7 @@ class WordPressClient:
         featured_media_id: int | None = None,
         categories: list[int] | None = None,
         tags: list[int] | None = None,
-        post_type: str = 'posts',
+        post_type: str = 'post',
     ) -> WPPostResponse:
         payload: dict[str, Any] = {}
         if title is not None:
