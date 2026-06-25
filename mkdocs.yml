@@ -1,0 +1,64 @@
+site_name: call-baxter
+site_description: Monorepo documentation for the call-baxter runtime, Telegram tooling, and WordPress bridge.
+site_url: https://fkr-0.github.io/call-baxter/
+repo_url: https://github.com/fkr-0/call-baxter
+repo_name: fkr-0/call-baxter
+docs_dir: docs
+site_dir: site
+
+theme:
+  name: material
+  features:
+    - navigation.instant
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+  palette:
+    - scheme: default
+      primary: teal
+      accent: lime
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences
+  - tables
+
+validation:
+  nav:
+    omitted_files: ignore
+
+nav:
+  - Home: index.md
+  - Deploy:
+      - Overview: deploy/overview.md
+  - call-baxter:
+      - Overview: call-baxter/overview.md
+      - Architecture: call-baxter/architecture.md
+      - CLI: call-baxter/cli.md
+      - Daemon API: call-baxter/daemon-api.md
+      - Plugin System: call-baxter/plugin-system.md
+      - Schema: call-baxter/schema.md
+      - Telegram Plugin: call-baxter/telegram-plugin.md
+      - TG Interop: call-baxter/tg-interop.md
+      - Deployment: call-baxter/deployment.md
+  - tg-agent-cli:
+      - Overview: tg-agent-cli/overview.md
+      - Architecture: tg-agent-cli/architecture.md
+      - CLI: tg-agent-cli/cli.md
+      - Daemon API: tg-agent-cli/daemon-api.md
+      - Schema: tg-agent-cli/schema.md
+      - call-baxter Integration: tg-agent-cli/call-baxter-integration.md
+  - cb-wordpress-plugin:
+      - Overview: cb-wordpress-plugin/overview.md
+      - Architecture: cb-wordpress-plugin/architecture.md
+      - call-baxter Integration: cb-wordpress-plugin/call-baxter-integration.md

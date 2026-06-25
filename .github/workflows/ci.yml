@@ -8,6 +8,90 @@ on:
       - master
 
 jobs:
+  tests:
+    name: Test ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - call-baxter
+          - tg-agent-cli
+          - wordpress-plugin
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Run pytest
+        working-directory: packages/${{ matrix.package }}
+        run: uv run --extra dev python -m pytest -q
+
+  quality:
+    name: Lint, typecheck, and build ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - call-baxter
+          - tg-agent-cli
+          - wordpress-plugin
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Run ruff
+        working-directory: packages/${{ matrix.package }}
+        run: uv run --extra dev ruff check .
+
+      - name: Run mypy
+        working-directory: packages/${{ matrix.package }}
+        run: uv run --extra dev python -m mypy src
+
+      - name: Build package
+        working-directory: packages/${{ matrix.package }}
+        run: uv build --sdist --wheel
+
+  docs:
+    name: Build docs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build docs
+        run: uvx --with mkdocs-material mkdocs build --strict
+
   verify:
     name: Verify monorepo gate
     runs-on: ubuntu-latest
@@ -23,7 +107,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: "3.13"
 
       - name: Run full repository verification
         run: ./scripts/verify.sh

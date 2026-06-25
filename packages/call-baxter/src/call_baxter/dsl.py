@@ -4,7 +4,7 @@ from __future__ import annotations
 import functools
 import inspect
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any
 
 from .context import ContextFieldSpec, ContextSpec, PrimitiveType
 from .models import ActionDefinition, EventDefinition, IngressDefinition, PollerDefinition
@@ -29,8 +29,7 @@ def _parse_fields(spec: dict[str, str]) -> ContextSpec:
                 f"field {name!r}: unknown type {type_str!r}. "
                 f"Valid types: {', '.join(sorted(_VALID_TYPES))}"
             )
-        field_type = cast(PrimitiveType, type_str)
-        field = ContextFieldSpec(name=name, type=field_type, description=name.replace("_", " "))
+        field = ContextFieldSpec(name=name, type=type_str, description=name.replace("_", " "))
         if is_optional:
             optional.append(field)
         else:

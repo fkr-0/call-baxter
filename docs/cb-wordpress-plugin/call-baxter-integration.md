@@ -1,0 +1,1 @@
+--8<-- "../../packages/wordpress-plugin/docs/cb-integration.md"

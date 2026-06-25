@@ -37,3 +37,19 @@ cd infra
 cp .env.example .env
 docker compose up --build
 ```
+
+## Documentation
+
+The repository includes a root `mkdocs.yml` configured for Material for MkDocs. The site is built from `docs/` wrapper pages that include the package-local markdown, so the package docs remain the canonical source.
+
+Local preview:
+
+```bash
+uvx --with mkdocs-material mkdocs serve
+```
+
+## Automation
+
+- `.github/workflows/ci.yml` runs package tests, linting, type checks, package builds, docs build, and the existing full `scripts/verify.sh` gate.
+- `.github/workflows/docs.yml` deploys the MkDocs site to GitHub Pages from `main` or `master`.
+- `.github/workflows/release.yml` builds wheel and sdist artifacts for all Python packages on tags matching `v*` and attaches them to a GitHub release.
