@@ -287,3 +287,66 @@ def test_media_group_gallery_renders_video_after_featured_image(tmp_path) -> Non
     )
     assert flush_result.code == 'wordpress.flush.complete'
     assert flush_result.outputs['post_ids'] == [903]
+
+
+def test_dry_run_flush_does_not_consume_staged_media_group(tmp_path) -> None:
+    post_requests = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal post_requests
+        if request.url.path.endswith('/posts') and request.method == 'POST':
+            post_requests += 1
+            return httpx.Response(
+                201,
+                json={
+                    'id': 904,
+                    'link': 'https://wp.local/post/dry-run-survived',
+                    'title': {'rendered': 'Dry run survived'},
+                    'content': {'rendered': '<p>Body</p>'},
+                },
+            )
+        raise AssertionError(f'unexpected request: {request.method} {request.url}')
+
+    state_path = tmp_path / 'wp-stage.db'
+    registry = FakeRegistry()
+    register(
+        registry,
+        {
+            'base_url': 'https://wp.local',
+            'username': 'bot',
+            'app_password': 'app-pass',
+            'http_transport': httpx.MockTransport(handler),
+            'state_db_path': str(state_path),
+            'media_group_wait_seconds': 30,
+        },
+    )
+    message = ActionInvocation(
+        kind='wordpress.mirror_telegram_message',
+        args={
+            'message': {
+                'message_id': 401,
+                'media_group_id': 'mg-dry-run',
+                'date': 1710000000,
+                'text': 'Dry run survived',
+                'chat': {'id': -1001, 'type': 'channel'},
+            },
+            'now_epoch': 100,
+        },
+    )
+    assert registry.actions['wordpress.mirror_telegram_message'](message, object()).code == 'wordpress.deferred'
+
+    dry_run = registry.actions['wordpress.flush_due_media_groups'](
+        ActionInvocation(
+            kind='wordpress.flush_due_media_groups',
+            args={'now_epoch': 200, 'dry_run': True},
+        ),
+        object(),
+    )
+    real_run = registry.actions['wordpress.flush_due_media_groups'](
+        ActionInvocation(kind='wordpress.flush_due_media_groups', args={'now_epoch': 201}),
+        object(),
+    )
+
+    assert dry_run.outputs['dry_run_count'] == 1
+    assert real_run.outputs['post_ids'] == [904]
+    assert post_requests == 1

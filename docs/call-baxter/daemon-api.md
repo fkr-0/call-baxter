@@ -1,1 +1,1 @@
---8<-- "../../packages/call-baxter/docs/daemon-api.md"
+--8<-- "packages/call-baxter/docs/daemon-api.md"

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import asynccontextmanager
 import hmac
 import os
 from pathlib import Path
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -73,18 +74,18 @@ class PinRequest(BaseModel):
 
 
 class PollOnceRequest(BaseModel):
-    timeout_seconds: int = 20
-    limit: int = 100
+    timeout_seconds: int = Field(default=20, ge=0)
+    limit: int = Field(default=100, ge=1, le=100)
     allowed_updates: list[str] = Field(default_factory=list)
     source: str = 'poll-manual'
     hook_names: list[str] = Field(default_factory=list)
 
 
 class PollScheduleCreateRequest(BaseModel):
-    name: str
-    interval_seconds: int
-    timeout_seconds: int = 20
-    limit: int = 100
+    name: str = Field(min_length=1)
+    interval_seconds: int = Field(gt=0)
+    timeout_seconds: int = Field(default=20, ge=0)
+    limit: int = Field(default=100, ge=1, le=100)
     allowed_updates: list[str] = Field(default_factory=list)
     hook_names: list[str] = Field(default_factory=list)
     source: str = 'poll-schedule'
@@ -94,10 +95,11 @@ class PollScheduleCreateRequest(BaseModel):
 def _read_bearer_token(authorization: str | None) -> str | None:
     if not authorization:
         return None
-    prefix = 'Bearer '
-    if not authorization.startswith(prefix):
+    scheme, separator, credentials = authorization.partition(' ')
+    if not separator or scheme.casefold() != 'bearer':
         return None
-    return authorization[len(prefix) :].strip()
+    token = credentials.strip()
+    return token or None
 
 
 def _require_bearer_auth(authorization: str | None, expected_token: str | None) -> None:
@@ -131,8 +133,39 @@ def create_app(
     )
     hooks = HookRegistry()
     from .. import __version__
-    app = FastAPI(title='tg-agent-cli-daemon', version=__version__)
     ingress_token = os.getenv('CALL_BAXTER_INGRESS_TOKEN')
+    live_api: TelegramBotApi | None = None
+    offline_api: TelegramBotApi | None = None
+
+    def api_client() -> TelegramBotApi | None:
+        nonlocal live_api
+        if not base_settings.bot_token:
+            return None
+        if live_api is None:
+            live_api = TelegramBotApi(base_settings.bot_token, base_settings.api_base)
+        return live_api
+
+    def scheduling_api() -> TelegramBotApi:
+        nonlocal offline_api
+        configured = api_client()
+        if configured is not None:
+            return configured
+        if offline_api is None:
+            offline_api = TelegramBotApi('offline', base_settings.api_base)
+        return offline_api
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        try:
+            yield
+        finally:
+            closed: set[int] = set()
+            for api in (live_api, offline_api):
+                if api is not None and id(api) not in closed:
+                    api.close()
+                    closed.add(id(api))
+
+    app = FastAPI(title='tg-agent-cli-daemon', version=__version__, lifespan=lifespan)
 
     @app.middleware('http')
     async def require_configured_bearer_token(request: Request, call_next):
@@ -143,9 +176,6 @@ def create_app(
                 return JSONResponse(status_code=exc.status_code, content={'detail': exc.detail})
         return await call_next(request)
 
-    def api_client() -> TelegramBotApi | None:
-        return TelegramBotApi(base_settings.bot_token, base_settings.api_base) if base_settings.bot_token else None
-
     def require_api() -> TelegramBotApi:
         api = api_client()
         if api is None:
@@ -153,12 +183,13 @@ def create_app(
         return api
 
     def polling_service(require_live_api: bool) -> PollingService:
-        api = require_api() if require_live_api else api_client() or TelegramBotApi('offline', base_settings.api_base)
+        api = require_api() if require_live_api else scheduling_api()
         return PollingService(db, api, hook_registry=hooks, media_policy=media_policy)
 
     @app.get('/v1/status')
     def get_status(live: bool = False) -> Any:
-        return StatusService(db, api_client()).get_status(live=live)
+        api = require_api() if live else api_client()
+        return StatusService(db, api).get_status(live=live)
 
     @app.get('/v1/webhook')
     def get_webhook() -> Any:
@@ -186,7 +217,7 @@ def create_app(
         }
 
     @app.get('/v1/chats')
-    def get_chats(search: str | None = None, type: str | None = None, limit: int = 100) -> dict[str, Any]:
+    def get_chats(search: str | None = None, type: str | None = None, limit: int = Query(default=100, ge=1, le=1000)) -> dict[str, Any]:
         return {'items': MessageQueryService(db).list_chats(search=search, type_filter=type, limit=limit)}
 
     @app.get('/v1/chats/{chat_ref:path}')
@@ -197,7 +228,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get('/v1/messages')
-    def get_messages(chat_ref: str | None = None, search: str | None = None, media_kind: str | None = None, limit: int = 100) -> dict[str, Any]:
+    def get_messages(chat_ref: str | None = None, search: str | None = None, media_kind: str | None = None, limit: int = Query(default=100, ge=1, le=1000)) -> dict[str, Any]:
         return {'items': MessageQueryService(db).list_messages(chat_ref=chat_ref, search=search, media_kind=media_kind, limit=limit)}
 
     @app.get('/v1/messages/{message_ref:path}')
@@ -213,7 +244,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get('/v1/updates')
-    def get_updates(kind: str | None = None, source: str | None = None, status: str | None = None, limit: int = 100) -> dict[str, Any]:
+    def get_updates(kind: str | None = None, source: str | None = None, status: str | None = None, limit: int = Query(default=100, ge=1, le=1000)) -> dict[str, Any]:
         return {'items': UpdateQueryService(db).list_updates(kind=kind, source=source, status=status, limit=limit)}
 
     @app.get('/v1/updates/{update_ref:path}')
@@ -224,7 +255,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get('/v1/callbacks')
-    def get_callbacks(message_ref: str | None = None, answered: bool | None = None, limit: int = 100) -> dict[str, Any]:
+    def get_callbacks(message_ref: str | None = None, answered: bool | None = None, limit: int = Query(default=100, ge=1, le=1000)) -> dict[str, Any]:
         return {'items': CallbackQueryService(db).list_callbacks(message_ref=message_ref, answered=answered, limit=limit)}
 
     @app.get('/v1/callbacks/{callback_ref:path}')
@@ -235,7 +266,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get('/v1/media')
-    def get_media(message_ref: str | None = None, chat_ref: str | None = None, media_kind: str | None = None, download_status: str | None = None, limit: int = 100) -> dict[str, Any]:
+    def get_media(message_ref: str | None = None, chat_ref: str | None = None, media_kind: str | None = None, download_status: str | None = None, limit: int = Query(default=100, ge=1, le=1000)) -> dict[str, Any]:
         return {
             'items': MediaQueryService(db).list_media(
                 message_ref=message_ref,
@@ -254,7 +285,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get('/v1/actions')
-    def get_actions(subject_ref: str | None = None, action_kind: str | None = None, limit: int = 100) -> dict[str, Any]:
+    def get_actions(subject_ref: str | None = None, action_kind: str | None = None, limit: int = Query(default=100, ge=1, le=1000)) -> dict[str, Any]:
         return {'items': ActionQueryService(db).list_actions(subject_ref=subject_ref, action_kind=action_kind, limit=limit)}
 
     @app.get('/v1/actions/{action_ref:path}')
@@ -333,7 +364,7 @@ def create_app(
         return {'items': polling_service(require_live_api=True).run_due_schedules()}
 
     @app.get('/v1/poll/runs')
-    def get_poll_runs(schedule_name: str | None = None, limit: int = 50) -> dict[str, Any]:
+    def get_poll_runs(schedule_name: str | None = None, limit: int = Query(default=50, ge=1, le=1000)) -> dict[str, Any]:
         return {'items': polling_service(require_live_api=False).list_runs(schedule_name=schedule_name, limit=limit)}
 
     @app.get('/healthz')

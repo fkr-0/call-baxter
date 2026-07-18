@@ -19,6 +19,7 @@ def test_plugin_registers_against_core_registry() -> None:
         'wordpress.upload_media',
         'wordpress.mirror_telegram_message',
         'wordpress.flush_due_media_groups',
+        'wordpress.cleanup_orphan_media',
     }:
         assert kind in registry.action_definitions
         assert kind in registry.action_executors

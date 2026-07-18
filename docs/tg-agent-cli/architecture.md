@@ -1,1 +1,1 @@
---8<-- "../../packages/tg-agent-cli/docs/architecture.md"
+--8<-- "packages/tg-agent-cli/docs/architecture.md"

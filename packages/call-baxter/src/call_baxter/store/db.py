@@ -2,17 +2,33 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from threading import Lock
 from typing import Any, Iterator
 from uuid import uuid4
 
 from ..refs import make_action_ref, make_event_ref
 
 
+_SCHEMA_INIT_LOCK = Lock()
+
+
+def _enable_wal(conn: sqlite3.Connection) -> None:
+    for attempt in range(20):
+        try:
+            conn.execute('PRAGMA journal_mode = WAL')
+            return
+        except sqlite3.OperationalError as exc:
+            if 'locked' not in str(exc).casefold() or attempt == 19:
+                raise
+            time.sleep(0.05)
+
+
 class Database:
-    CURRENT_SCHEMA_VERSION = 2
+    CURRENT_SCHEMA_VERSION = 3
 
     def __init__(self, database_url: str | Path):
         self.path = Path(database_url).expanduser().resolve()
@@ -23,7 +39,7 @@ class Database:
         conn = sqlite3.connect(self.path, timeout=5.0)
         conn.row_factory = sqlite3.Row
         conn.execute('PRAGMA busy_timeout = 5000')
-        conn.execute('PRAGMA journal_mode = WAL')
+        conn.execute('PRAGMA foreign_keys = ON')
         try:
             yield conn
             conn.commit()
@@ -35,16 +51,18 @@ class Database:
 
     def init_schema(self) -> None:
         schema = Path(__file__).with_name('schema.sql').read_text(encoding='utf-8')
-        with self.connect() as conn:
-            version_row = conn.execute('PRAGMA user_version').fetchone()
-            existing_version = int(version_row[0]) if version_row is not None else 0
-            if existing_version > self.CURRENT_SCHEMA_VERSION:
-                raise RuntimeError(
-                    f'database schema version {existing_version} is newer than supported '
-                    f'version {self.CURRENT_SCHEMA_VERSION}'
-                )
-            conn.executescript(schema)
-            conn.execute(f'PRAGMA user_version = {self.CURRENT_SCHEMA_VERSION}')
+        with _SCHEMA_INIT_LOCK:
+            with self.connect() as conn:
+                _enable_wal(conn)
+                version_row = conn.execute('PRAGMA user_version').fetchone()
+                existing_version = int(version_row[0]) if version_row is not None else 0
+                if existing_version > self.CURRENT_SCHEMA_VERSION:
+                    raise RuntimeError(
+                        f'database schema version {existing_version} is newer than supported '
+                        f'version {self.CURRENT_SCHEMA_VERSION}'
+                    )
+                conn.executescript(schema)
+                conn.execute(f'PRAGMA user_version = {self.CURRENT_SCHEMA_VERSION}')
 
     def execute(self, sql: str, params: tuple[Any, ...] = ()) -> int:
         with self.connect() as conn:
@@ -64,12 +82,16 @@ class Database:
 
     def record_event(self, source: str, kind: str, subject_ref: str | None, occurred_at: str, attrs: dict[str, Any], raw_ref: str | None, trace_id: str | None, cancel_propagation: bool = False) -> str:
         pending_ref = f'pending-{uuid4()}'
-        row_id = self.execute(
-            'INSERT INTO events (ref, source, kind, subject_ref, occurred_at, attrs_json, raw_ref, trace_id, cancel_propagation, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            (pending_ref, source, kind, subject_ref, occurred_at, json.dumps(attrs), raw_ref, trace_id, 1 if cancel_propagation else 0, self.now()),
-        )
-        ref = make_event_ref(row_id)
-        self.execute('UPDATE events SET ref = ? WHERE id = ?', (ref, row_id))
+        with self.connect() as conn:
+            cursor = conn.execute(
+                'INSERT INTO events (ref, source, kind, subject_ref, occurred_at, attrs_json, raw_ref, trace_id, cancel_propagation, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (pending_ref, source, kind, subject_ref, occurred_at, json.dumps(attrs), raw_ref, trace_id, 1 if cancel_propagation else 0, self.now()),
+            )
+            if cursor.lastrowid is None:
+                raise RuntimeError('event insert did not return a row id')
+            row_id = int(cursor.lastrowid)
+            ref = make_event_ref(row_id)
+            conn.execute('UPDATE events SET ref = ? WHERE id = ?', (ref, row_id))
         return ref
 
     def list_events(self, kind: str | None = None) -> list[dict[str, Any]]:
@@ -95,12 +117,16 @@ class Database:
 
     def record_action(self, kind: str, subject_ref: str | None, args: dict[str, Any]) -> str:
         pending_ref = f'pending-{uuid4()}'
-        row_id = self.execute(
-            'INSERT INTO actions (ref, kind, subject_ref, args_json, status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-            (pending_ref, kind, subject_ref, json.dumps(args), 'running', self.now()),
-        )
-        ref = make_action_ref(row_id)
-        self.execute('UPDATE actions SET ref = ? WHERE id = ?', (ref, row_id))
+        with self.connect() as conn:
+            cursor = conn.execute(
+                'INSERT INTO actions (ref, kind, subject_ref, args_json, status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+                (pending_ref, kind, subject_ref, json.dumps(args), 'running', self.now()),
+            )
+            if cursor.lastrowid is None:
+                raise RuntimeError('action insert did not return a row id')
+            row_id = int(cursor.lastrowid)
+            ref = make_action_ref(row_id)
+            conn.execute('UPDATE actions SET ref = ? WHERE id = ?', (ref, row_id))
         return ref
 
     def finish_action(self, ref: str, status: str, result: dict[str, Any] | None = None, error: str | None = None) -> None:
@@ -146,6 +172,48 @@ class Database:
             (name, poller, interval_seconds, 1 if enabled else 0, json.dumps(config), now, now),
         )
 
+    def sync_schedules(self, schedules: list[dict[str, Any]]) -> None:
+        """Atomically upsert configured schedules and disable stale rows."""
+        now = self.now()
+        configured_names: list[str] = []
+        with self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            for schedule in schedules:
+                name = str(schedule['name'])
+                configured_names.append(name)
+                conn.execute(
+                    '''
+                    INSERT INTO schedules (
+                      name, poller, interval_seconds, enabled,
+                      config_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(name) DO UPDATE SET
+                      poller=excluded.poller,
+                      interval_seconds=excluded.interval_seconds,
+                      enabled=excluded.enabled,
+                      config_json=excluded.config_json,
+                      updated_at=excluded.updated_at
+                    ''',
+                    (
+                        name,
+                        str(schedule['poller']),
+                        int(schedule['interval_seconds']),
+                        1 if bool(schedule['enabled']) else 0,
+                        json.dumps(schedule['config']),
+                        now,
+                        now,
+                    ),
+                )
+            if configured_names:
+                placeholders = ', '.join('?' for _ in configured_names)
+                conn.execute(
+                    f'UPDATE schedules SET enabled = 0, updated_at = ? '
+                    f'WHERE name NOT IN ({placeholders})',
+                    (now, *configured_names),
+                )
+            else:
+                conn.execute('UPDATE schedules SET enabled = 0, updated_at = ?', (now,))
+
     def list_schedules(self) -> list[dict[str, Any]]:
         rows = self.query_all('SELECT * FROM schedules ORDER BY name ASC')
         return [
@@ -186,8 +254,119 @@ class Database:
             )
         return due
 
-    def mark_schedule_run(self, name: str) -> None:
-        self.execute('UPDATE schedules SET last_run_at = ?, updated_at = ? WHERE name = ?', (self.now(), self.now(), name))
+    def try_claim_schedule(
+        self,
+        name: str,
+        *,
+        now_iso: str,
+        lease_seconds: float,
+    ) -> str | None:
+        """Atomically claim one due schedule across threads and daemon processes."""
+        now = datetime.fromisoformat(now_iso)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        lease_expires_at = (now + timedelta(seconds=max(1.0, lease_seconds))).isoformat()
+        owner_token = uuid4().hex
+        with self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            schedule = conn.execute(
+                'SELECT enabled, interval_seconds, last_run_at FROM schedules WHERE name = ?',
+                (name,),
+            ).fetchone()
+            if schedule is None or not bool(schedule['enabled']):
+                return None
+            last_run_at = schedule['last_run_at']
+            if last_run_at is not None:
+                last_run = datetime.fromisoformat(str(last_run_at))
+                if last_run.tzinfo is None:
+                    last_run = last_run.replace(tzinfo=timezone.utc)
+                if (now - last_run).total_seconds() < int(schedule['interval_seconds']):
+                    return None
+            claim = conn.execute(
+                'SELECT lease_expires_at FROM schedule_claims WHERE schedule_name = ?',
+                (name,),
+            ).fetchone()
+            if claim is not None:
+                claim_until = datetime.fromisoformat(str(claim['lease_expires_at']))
+                if claim_until.tzinfo is None:
+                    claim_until = claim_until.replace(tzinfo=timezone.utc)
+                if claim_until > now:
+                    return None
+            conn.execute(
+                '''
+                INSERT INTO schedule_claims (schedule_name, owner_token, lease_expires_at, claimed_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(schedule_name) DO UPDATE SET
+                  owner_token=excluded.owner_token,
+                  lease_expires_at=excluded.lease_expires_at,
+                  claimed_at=excluded.claimed_at
+                ''',
+                (name, owner_token, lease_expires_at, now.isoformat()),
+            )
+        return owner_token
+
+    def finish_schedule_run(
+        self,
+        name: str,
+        owner_token: str,
+        *,
+        ran_at: str | None = None,
+    ) -> bool:
+        """Finish a schedule only if the caller still owns its execution lease."""
+        completed_at = ran_at or self.now()
+        with self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            claim = conn.execute(
+                '''
+                SELECT owner_token, lease_expires_at
+                FROM schedule_claims
+                WHERE schedule_name = ?
+                ''',
+                (name,),
+            ).fetchone()
+            if claim is None or str(claim['owner_token']) != owner_token:
+                return False
+            lease_until = datetime.fromisoformat(str(claim['lease_expires_at']))
+            completed = datetime.fromisoformat(completed_at)
+            if lease_until.tzinfo is None:
+                lease_until = lease_until.replace(tzinfo=timezone.utc)
+            if completed.tzinfo is None:
+                completed = completed.replace(tzinfo=timezone.utc)
+            if lease_until <= completed:
+                return False
+            conn.execute(
+                'UPDATE schedules SET last_run_at = ?, updated_at = ? WHERE name = ?',
+                (completed_at, completed_at, name),
+            )
+            conn.execute(
+                'DELETE FROM schedule_claims WHERE schedule_name = ? AND owner_token = ?',
+                (name, owner_token),
+            )
+        return True
+
+    def renew_schedule_claim(
+        self,
+        name: str,
+        owner_token: str,
+        *,
+        lease_seconds: float,
+        now_iso: str | None = None,
+    ) -> bool:
+        """Extend a live schedule lease only while the caller still owns it."""
+        now = datetime.fromisoformat(now_iso) if now_iso is not None else datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        lease_expires_at = (now + timedelta(seconds=max(1.0, lease_seconds))).isoformat()
+        with self.connect() as conn:
+            cursor = conn.execute(
+                '''
+                UPDATE schedule_claims
+                SET lease_expires_at = ?
+                WHERE schedule_name = ? AND owner_token = ? AND lease_expires_at > ?
+                ''',
+                (lease_expires_at, name, owner_token, now.isoformat()),
+            )
+        return cursor.rowcount == 1
 
     def get_plugin_state(self, namespace: str, state_key: str, default: Any = None) -> Any:
         row = self.query_one(
@@ -232,7 +411,9 @@ class Database:
                 actions_deleted = conn.execute('DELETE FROM actions WHERE created_at < ?', (cutoff,)).rowcount
         return {'events_deleted': int(events_deleted), 'actions_deleted': int(actions_deleted)}
 
-    _ALLOWED_TABLES = frozenset({'events', 'actions', 'schedules', 'plugin_state'})
+    _ALLOWED_TABLES = frozenset(
+        {'events', 'actions', 'schedules', 'schedule_claims', 'plugin_state'}
+    )
 
     def table_count(self, table: str) -> int:
         if table not in self._ALLOWED_TABLES:

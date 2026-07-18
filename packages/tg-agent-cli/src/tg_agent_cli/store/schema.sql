@@ -239,6 +239,16 @@ CREATE TABLE IF NOT EXISTS tg_poll_schedules (
 );
 CREATE INDEX IF NOT EXISTS ix_tg_poll_schedules_enabled_next_run ON tg_poll_schedules(enabled, next_run_at);
 
+CREATE TABLE IF NOT EXISTS tg_poll_schedule_claims (
+  schedule_name TEXT PRIMARY KEY,
+  owner_token TEXT NOT NULL,
+  lease_expires_at TEXT NOT NULL,
+  claimed_at TEXT NOT NULL,
+  FOREIGN KEY (schedule_name) REFERENCES tg_poll_schedules(name) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS ix_tg_poll_schedule_claims_lease
+  ON tg_poll_schedule_claims(lease_expires_at);
+
 CREATE TABLE IF NOT EXISTS tg_poll_runs (
   id INTEGER PRIMARY KEY,
   ref TEXT NOT NULL UNIQUE,

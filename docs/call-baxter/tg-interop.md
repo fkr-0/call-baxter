@@ -1,1 +1,1 @@
---8<-- "../../packages/call-baxter/docs/tg-interop.md"
+--8<-- "packages/call-baxter/docs/tg-interop.md"

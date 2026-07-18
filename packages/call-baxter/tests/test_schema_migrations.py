@@ -31,3 +31,32 @@ def test_init_schema_rejects_future_user_version(tmp_path):
     db.execute("PRAGMA user_version = 999")
     with pytest.raises(RuntimeError):
         db.init_schema()
+
+
+def test_init_schema_upgrades_v2_database_with_schedule_claims(tmp_path):
+    db = Database(tmp_path / "s.db")
+    with db.connect() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE schedules (
+              id INTEGER PRIMARY KEY,
+              name TEXT NOT NULL UNIQUE,
+              poller TEXT NOT NULL,
+              interval_seconds INTEGER NOT NULL,
+              enabled INTEGER NOT NULL DEFAULT 1,
+              config_json TEXT NOT NULL,
+              last_run_at TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+            PRAGMA user_version = 2;
+            """
+        )
+
+    db.init_schema()
+
+    assert ver(db) == 3
+    table = db.query_one(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='schedule_claims'"
+    )
+    assert table is not None

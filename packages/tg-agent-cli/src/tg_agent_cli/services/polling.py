@@ -3,15 +3,31 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from ..api.client import TelegramBotApi
 from ..domain.models import PollHookEvent, PollRunRecord, PollScheduleRecord
 from ..ingest.normalize import MediaPolicy, ingest_update
-from ..refs import make_action_ref
+from ..refs import make_update_ref
 from ..store.db import Database
-from .parsing import parse_dt, parse_json_field
+from .parsing import parse_dt, parse_json_field, validate_limit
+from .leases import LeaseHeartbeat
 
 PollHook = Callable[[PollHookEvent], None]
+
+
+def _update_id(update: dict[str, object]) -> int | None:
+    value = update.get('update_id')
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return None
+    return None
 
 
 class HookRegistry:
@@ -19,16 +35,22 @@ class HookRegistry:
         self._hooks: dict[str, PollHook] = {'noop': lambda event: None}
 
     def register(self, name: str, hook: PollHook) -> None:
+        if name in self._hooks:
+            raise ValueError(f'duplicate polling hook registered: {name}')
         self._hooks[name] = hook
 
     def names(self) -> list[str]:
         return sorted(self._hooks)
 
     def emit(self, hook_names: list[str], event: PollHookEvent) -> None:
+        self.validate_names(hook_names)
         for name in hook_names:
-            hook = self._hooks.get(name)
-            if hook is not None:
-                hook(event)
+            self._hooks[name](event)
+
+    def validate_names(self, hook_names: list[str]) -> None:
+        unknown = sorted({name for name in hook_names if name not in self._hooks})
+        if unknown:
+            raise ValueError(f'unknown polling hook(s): {", ".join(unknown)}')
 
 
 class PollingService:
@@ -47,6 +69,57 @@ class PollingService:
         self.bot_ref = bot_ref
         self.media_policy = media_policy or MediaPolicy()
 
+    def _record_failed_update(
+        self,
+        update: dict[str, object],
+        error: Exception,
+        *,
+        source: str,
+    ) -> str:
+        """Persist a poison update so polling can acknowledge it without losing diagnostics."""
+        bot_id = self.db.ensure_bot(self.bot_ref)
+        update_id = _update_id(update)
+        ref = make_update_ref(update_id if update_id is not None else f'failed-{self.db.now()}')
+        update_type = next((key for key in update if key != 'update_id'), 'unknown')
+        now = self.db.now()
+        existing = None
+        if update_id is not None:
+            existing = self.db.query_one(
+                'SELECT id FROM tg_updates WHERE bot_id = ? AND update_id = ?',
+                (bot_id, update_id),
+            )
+        values = (
+            ref,
+            source,
+            update_type,
+            'error',
+            json.dumps(update),
+            now,
+            now,
+            f'{type(error).__name__}: {error}',
+        )
+        if existing is None:
+            self.db.execute(
+                """
+                INSERT INTO tg_updates (
+                  bot_id, update_id, ref, source, update_type, status,
+                  raw_update, received_at, processed_at, error
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (bot_id, update_id, *values),
+            )
+        else:
+            self.db.execute(
+                """
+                UPDATE tg_updates
+                SET ref = ?, source = ?, update_type = ?, status = ?, raw_update = ?,
+                    received_at = ?, processed_at = ?, error = ?
+                WHERE id = ?
+                """,
+                (*values, int(existing['id'])),
+            )
+        return ref
+
     def create_schedule(
         self,
         *,
@@ -59,6 +132,14 @@ class PollingService:
         source: str = 'poll',
         enabled: bool = True,
     ) -> PollScheduleRecord:
+        self._validate_poll_settings(
+            interval_seconds=interval_seconds,
+            timeout_seconds=timeout_seconds,
+            limit=limit,
+        )
+        if not name.strip():
+            raise ValueError('poll schedule name must not be empty')
+        self.hook_registry.validate_names(hook_names or [])
         now = self.db.now()
         next_run_at = now
         self.db.execute(
@@ -76,6 +157,7 @@ class PollingService:
               allowed_updates=excluded.allowed_updates,
               hook_names=excluded.hook_names,
               source=excluded.source,
+              next_run_at=excluded.next_run_at,
               updated_at=excluded.updated_at
             """,
             (
@@ -160,52 +242,69 @@ class PollingService:
         hook_names: list[str] | None = None,
     ) -> PollRunRecord:
         started_at = self.db.now()
-        run_row_id = self.db.execute(
-            'INSERT INTO tg_poll_runs (ref, schedule_name, ok, update_refs, processed_count, started_at) VALUES (?, ?, ?, ?, ?, ?)',
-            ('pending', schedule_name, 0, json.dumps([]), 0, started_at),
-        )
-        run_ref = make_action_ref(f'poll-{run_row_id}')
-        self.db.execute('UPDATE tg_poll_runs SET ref = ? WHERE id = ?', (run_ref, run_row_id))
+        run_row_id, run_ref = self.db.record_poll_run(schedule_name, started_at)
         try:
+            self._validate_poll_settings(
+                interval_seconds=None,
+                timeout_seconds=timeout_seconds,
+                limit=limit,
+            )
+            self.hook_registry.validate_names(hook_names or [])
             updates = self.api.get_updates(
                 offset=offset,
                 limit=limit,
                 timeout=timeout_seconds,
                 allowed_updates=allowed_updates,
             )
-            update_refs = [
-                ingest_update(
-                    self.db,
-                    bot_ref=self.bot_ref,
-                    source=source,
-                    update=update,
-                    api=self.api,
-                    media_policy=self.media_policy,
-                )
-                for update in updates
-            ]
-            max_update_id = max((int(update['update_id']) for update in updates if 'update_id' in update), default=None)
+            update_refs: list[str] = []
+            errors: list[str] = []
+            for update in updates:
+                try:
+                    update_refs.append(
+                        ingest_update(
+                            self.db,
+                            bot_ref=self.bot_ref,
+                            source=source,
+                            update=update,
+                            api=self.api,
+                            media_policy=self.media_policy,
+                        )
+                    )
+                except Exception as exc:
+                    update_refs.append(self._record_failed_update(update, exc, source=source))
+                    update_id = update.get('update_id', 'unknown')
+                    errors.append(f'update {update_id}: {type(exc).__name__}: {exc}')
+            max_update_id = max(
+                (value for update in updates if (value := _update_id(update)) is not None),
+                default=None,
+            )
             event = PollHookEvent(
                 schedule_name=schedule_name or 'manual',
                 run_ref=run_ref,
                 update_refs=update_refs,
                 updates=updates,
             )
-            self.hook_registry.emit(hook_names or [], event)
+            try:
+                self.hook_registry.emit(hook_names or [], event)
+            except Exception as exc:
+                errors.append(f'hook: {type(exc).__name__}: {exc}')
             finished_at = self.db.now()
+            ok = not errors
+            error = '; '.join(errors) if errors else None
             self.db.execute(
-                'UPDATE tg_poll_runs SET ok = ?, update_refs = ?, processed_count = ?, finished_at = ? WHERE id = ?',
-                (1, json.dumps(update_refs), len(update_refs), finished_at, run_row_id),
+                'UPDATE tg_poll_runs SET ok = ?, update_refs = ?, processed_count = ?, finished_at = ?, error = ? WHERE id = ?',
+                (1 if ok else 0, json.dumps(update_refs), len(update_refs), finished_at, error, run_row_id),
             )
             return PollRunRecord(
                 ref=run_ref,
                 schedule_name=schedule_name,
-                ok=True,
+                ok=ok,
                 update_refs=update_refs,
                 processed_count=len(update_refs),
                 max_update_id=max_update_id,
                 started_at=parse_dt(started_at),
                 finished_at=parse_dt(finished_at),
+                error=error,
             )
         except Exception as exc:
             finished_at = self.db.now()
@@ -232,30 +331,91 @@ class PollingService:
             next_run_at = parse_dt(row['next_run_at'])
             if next_run_at is not None and next_run_at > current:
                 continue
+            lease_seconds = self._poll_schedule_lease_seconds(row)
+            claim_time = current if now is not None else datetime.now(timezone.utc)
+            claim_token = self.db.try_claim_poll_schedule(
+                str(row['name']),
+                now_iso=claim_time.isoformat(),
+                lease_seconds=lease_seconds,
+            )
+            if claim_token is None:
+                continue
             allowed_updates = parse_json_field(row['allowed_updates'], field_name='allowed_updates', record_ref=row['name'], default=[])
             hook_names = parse_json_field(row['hook_names'], field_name='hook_names', record_ref=row['name'], default=[])
             offset = row['last_offset']
-            run = self.run_once(
-                schedule_name=row['name'],
-                offset=offset,
-                timeout_seconds=row['timeout_seconds'],
-                limit=row['limit_count'],
-                allowed_updates=allowed_updates,
-                source=row['source'],
-                hook_names=hook_names,
+            heartbeat = LeaseHeartbeat(
+                lambda: self.db.renew_poll_schedule_claim(
+                    str(row['name']),
+                    claim_token,
+                    lease_seconds=lease_seconds,
+                ),
+                self._poll_schedule_heartbeat_seconds(lease_seconds),
             )
+            try:
+                with heartbeat:
+                    run = self.run_once(
+                        schedule_name=row['name'],
+                        offset=offset,
+                        timeout_seconds=row['timeout_seconds'],
+                        limit=row['limit_count'],
+                        allowed_updates=allowed_updates,
+                        source=row['source'],
+                        hook_names=hook_names,
+                    )
+            except Exception:
+                self.db.release_poll_schedule(str(row['name']), claim_token)
+                raise
             new_offset = offset
             if run.max_update_id is not None:
                 new_offset = run.max_update_id + 1
-            next_time = current + timedelta(seconds=row['interval_seconds'])
-            self.db.execute(
-                'UPDATE tg_poll_schedules SET last_offset = ?, last_run_at = ?, next_run_at = ?, updated_at = ? WHERE name = ?',
-                (new_offset, self.db.now(), next_time.isoformat(), self.db.now(), row['name']),
+            completion_time = current if now is not None else datetime.now(timezone.utc)
+            next_time = completion_time + timedelta(seconds=row['interval_seconds'])
+            finished_at = self.db.now()
+            finished = self.db.finish_poll_schedule(
+                str(row['name']),
+                claim_token,
+                last_offset=new_offset,
+                last_run_at=finished_at,
+                next_run_at=next_time.isoformat(),
             )
+            if heartbeat.lost or not finished:
+                error = 'poll schedule execution lease lost before completion'
+                self.db.execute(
+                    'UPDATE tg_poll_runs SET ok = 0, error = ? WHERE ref = ?',
+                    (error, run.ref),
+                )
+                run = run.model_copy(update={'ok': False, 'error': error})
             results.append(run)
         return results
 
+    @staticmethod
+    def _poll_schedule_lease_seconds(row: Any) -> float:
+        return max(
+            300.0,
+            float(row['interval_seconds']) * 2.0,
+            float(row['timeout_seconds']) + 60.0,
+        )
+
+    @staticmethod
+    def _poll_schedule_heartbeat_seconds(lease_seconds: float) -> float:
+        return max(0.05, min(30.0, lease_seconds / 3.0))
+
+    @staticmethod
+    def _validate_poll_settings(
+        *,
+        interval_seconds: int | None,
+        timeout_seconds: int,
+        limit: int,
+    ) -> None:
+        if interval_seconds is not None and interval_seconds <= 0:
+            raise ValueError('poll interval_seconds must be greater than zero')
+        if timeout_seconds < 0:
+            raise ValueError('poll timeout_seconds must not be negative')
+        if not 1 <= limit <= 100:
+            raise ValueError('poll limit must be between 1 and 100')
+
     def list_runs(self, schedule_name: str | None = None, limit: int = 50) -> list[PollRunRecord]:
+        validate_limit(limit)
         sql = 'SELECT ref, schedule_name, ok, update_refs, processed_count, started_at, finished_at, error FROM tg_poll_runs'
         params: list[object] = []
         if schedule_name:

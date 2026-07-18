@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from ..domain.models import MediaAssetDetail, MediaAssetSummary
 from ..store.db import Database
-from .parsing import parse_dt, parse_json_field
+from .parsing import parse_dt, parse_json_field, validate_limit
 
 
 class MediaQueryService:
@@ -18,6 +18,7 @@ class MediaQueryService:
         download_status: str | None = None,
         limit: int = 100,
     ) -> list[MediaAssetSummary]:
+        validate_limit(limit)
         sql = """
             SELECT mm.ref, mm.message_ref, mm.media_kind, mm.telegram_file_id,
                    mm.telegram_file_unique_id, mm.file_name, mm.mime_type,

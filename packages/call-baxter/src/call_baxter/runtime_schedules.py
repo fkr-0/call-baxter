@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .config import RuntimeFileConfig
+from .runtime_leases import LeaseHeartbeat
 from .runtime_events import EventBus
 from .store.db import Database
 
@@ -16,41 +17,100 @@ class ScheduleManager:
     events: EventBus
 
     def sync_schedules(self) -> list[dict[str, Any]]:
-        for schedule in self.config.schedules:
-            self.db.upsert_schedule(
-                schedule.name,
-                schedule.poller,
-                schedule.interval_seconds,
-                schedule.enabled,
-                schedule.config,
-            )
+        return self.sync_config(self.config)
+
+    def sync_config(self, config: RuntimeFileConfig) -> list[dict[str, Any]]:
+        """Reconcile all schedule rows in one database transaction."""
+        self.db.sync_schedules(
+            [
+                {
+                    'name': schedule.name,
+                    'poller': schedule.poller,
+                    'interval_seconds': schedule.interval_seconds,
+                    'enabled': schedule.enabled,
+                    'config': schedule.config,
+                }
+                for schedule in config.schedules
+            ]
+        )
         return self.db.list_schedules()
 
     def run_due_schedules(self) -> list[dict[str, Any]]:
         self.run_retention_cleanup()
-        due = self.db.due_schedules(self.db.now())
+        now_iso = self.db.now()
+        due = self.db.due_schedules(now_iso)
         results: list[dict[str, Any]] = []
         for schedule in due:
             if self._backoff_active(schedule["name"]):
                 continue
+            claim_now_iso = self.db.now()
+            lease_seconds = self._execution_lease_seconds(schedule)
+            claim_token = self.db.try_claim_schedule(
+                schedule["name"],
+                now_iso=claim_now_iso,
+                lease_seconds=lease_seconds,
+            )
+            if claim_token is None:
+                continue
+            run_result: dict[str, Any]
+            heartbeat = LeaseHeartbeat(
+                lambda: self.db.renew_schedule_claim(
+                    schedule["name"],
+                    claim_token,
+                    lease_seconds=lease_seconds,
+                ),
+                self._execution_heartbeat_seconds(schedule, lease_seconds),
+            )
+            execution_failed = False
             try:
-                run = self.events.run_poller(schedule["poller"], schedule["config"])
-                self.db.mark_schedule_run(schedule["name"])
-                self.db.set_plugin_state("system.schedule_backoff", schedule["name"], None)
-                results.append(
-                    {
+                with heartbeat:
+                    run = self.events.run_poller(schedule["poller"], schedule["config"])
+                run_result = {
                         "name": schedule["name"],
                         "poller": schedule["poller"],
                         "emitted_refs": run.emitted_refs,
                     }
-                )
             except Exception as exc:
-                self.db.mark_schedule_run(schedule["name"])
-                self._set_error_backoff(schedule)
-                results.append(
-                    {"name": schedule["name"], "poller": schedule["poller"], "error": str(exc)}
-                )
+                execution_failed = True
+                run_result = {
+                    "name": schedule["name"],
+                    "poller": schedule["poller"],
+                    "error": str(exc),
+                }
+            finished = self.db.finish_schedule_run(schedule["name"], claim_token)
+            if heartbeat.lost or not finished:
+                run_result.pop("emitted_refs", None)
+                run_result["error"] = "schedule execution lease lost before completion"
+            else:
+                if execution_failed:
+                    self._set_error_backoff(schedule)
+                else:
+                    self.db.set_plugin_state(
+                        "system.schedule_backoff", schedule["name"], None
+                    )
+                if heartbeat.last_error is not None:
+                    run_result["lease_heartbeat_warning"] = (
+                        f"{type(heartbeat.last_error).__name__}: {heartbeat.last_error}"
+                    )
+            results.append(run_result)
         return results
+
+    @staticmethod
+    def _execution_lease_seconds(schedule: dict[str, Any]) -> float:
+        configured = schedule["config"].get("execution_lease_seconds")
+        if configured is not None:
+            return max(1.0, float(configured))
+        return max(300.0, float(schedule["interval_seconds"]) * 2.0)
+
+    @staticmethod
+    def _execution_heartbeat_seconds(
+        schedule: dict[str, Any], lease_seconds: float
+    ) -> float:
+        configured = schedule["config"].get("execution_heartbeat_seconds")
+        default = min(30.0, lease_seconds / 3.0)
+        if configured is None:
+            return max(0.05, default)
+        return max(0.05, min(float(configured), lease_seconds / 3.0))
 
     def _backoff_active(self, schedule_name: str) -> bool:
         until_iso = self.db.get_plugin_state("system.schedule_backoff", schedule_name)

@@ -52,17 +52,29 @@ Focused quality/architecture todo verification is available with:
 ./scripts/verify-qual-arch-todos.sh
 ```
 
-## Deploy from monorepo root
+## Deploy from the monorepo
+
+For the complete Telegram-to-WordPress example, use the self-contained `docker/` bundle and start in polling mode:
 
 ```bash
-cd infra
+cd docker
 cp .env.example .env
-docker compose up --build
+# Edit .env with the Telegram token and database passwords.
+mkdir -p state/{run,data,caddy_data,caddy_config,mysql,wordpress}
+sudo chown -R 10001:10001 state/run state/data
+sudo chmod 0770 state/run state/data
+docker compose up -d --build
 ```
+
+Then follow `docker/TELEGRAM_WORDPRESS_TUTORIAL.md` to install WordPress, create the integration user and application password, verify the REST API, publish a real `#blog` message, and optionally switch to HTTPS webhook mode.
+
+Use `infra/` only for the minimal Call Baxter + Caddy layout. That image does not contain the WordPress plugin and does not run WordPress or MariaDB.
 
 ## TGEX replacement release
 
-Release `v0.6.0` ships `call-baxter`, `tg-agent-cli`, and `cb-wordpress-plugin` as one coordinated replacement for the former TGEX/`telegras2` application.
+Release `v0.6.1` ships `call-baxter`, `tg-agent-cli`, and `cb-wordpress-plugin` as one coordinated replacement for the former TGEX/`telegras2` application.
+
+This patch release includes the post-0.6.0 documentation overhaul and four hardening passes: renewable scheduler ownership, atomic Telegram projection visibility, stale-update protection, and tracked WordPress media reconciliation after interrupted publication attempts.
 
 The `call-baxter` package installs compatible `telegras` and `telegras2` launchers. Existing webhook and polling deployments can retain the legacy command names, environment aliases, webhook path, `/healthz`, and `/internal/introspection/*` clients while the process runs the Call Baxter runtime.
 
@@ -81,18 +93,27 @@ The full compatibility matrix, cutover checklist, limitations, and rollback proc
 
 ## Documentation
 
-The repository includes a root `mkdocs.yml` configured for Material for MkDocs. The site is built from `docs/` wrapper pages that include the package-local markdown, so the package docs remain the canonical source.
+The repository includes a root `mkdocs.yml` configured for Material for MkDocs. The site is built from `docs/` wrapper pages that include the package-local markdown, so the package docs remain the canonical source. The published site provides client-side search with suggestions, highlighting, and shareable result URLs.
 
-Local preview:
+The documentation toolchain is pinned in `tools/docs/uv.lock`. Use the repository scripts instead of an unpinned global MkDocs installation:
 
 ```bash
-uvx --with mkdocs-material mkdocs serve
+# Live local preview
+uv run --project tools/docs --locked mkdocs serve
+
+# Strict HTML/search-index build into site/
+./scripts/build-docs.sh
+
+# Strict HTML validation plus the combined A4 PDF
+./scripts/build-docs-pdf.sh
 ```
+
+The PDF is written to `site/assets/call-baxter-documentation.pdf`. CI uploads it as a workflow artifact, and the Pages workflow publishes the same file beside the HTML site.
 
 ## Automation
 
-- `.github/workflows/ci.yml` runs package tests, linting, type checks, package builds, docs build, and the existing full `scripts/verify.sh` gate.
-- `.github/workflows/docs.yml` deploys the MkDocs site to GitHub Pages from `main` or `master`.
+- `.github/workflows/ci.yml` runs package tests, linting, type checks, package builds, the reproducible HTML/PDF docs build, and the existing full `scripts/verify.sh` gate.
+- `.github/workflows/docs.yml` deploys the searchable MkDocs site and generated PDF to GitHub Pages from `main` or `master`.
 - `.github/workflows/release.yml` builds wheel and sdist artifacts for all Python packages on tags matching `v*` and attaches them to a GitHub release.
 
 ## Operator access and zrok command allowlist
@@ -113,9 +134,11 @@ plugins:
         - version
 ```
 
-## Docker deployment
+## Docker deployment layouts
 
-The repo now has two container deployment layouts:
+| Layout | Contents | Intended use |
+|---|---|---|
+| `docker/` | Call Baxter, Telegram projection, WordPress plugin, MariaDB, WordPress, optional Caddy profile | complete Telegram-to-WordPress deployment |
+| `infra/` | Call Baxter, Telegram projection, Caddy | minimal runtime/webhook deployment without the bundled WordPress bridge |
 
-- `infra/` keeps the original minimal runtime + Caddy deployment assets.
-- `docker/` is a self-contained env-file driven bundle with `call-baxter`, `caddy`, `mariadb`, and `wordpress`, plus mounted config and rules for the Telegram-to-WordPress flow.
+The `docker/` example uses Telegram polling by default so the first deployment needs no public domain. Caddy starts only with `docker compose --profile webhook ...` after webhook mode is configured.

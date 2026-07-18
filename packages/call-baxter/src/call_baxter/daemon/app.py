@@ -70,10 +70,11 @@ def _unwrap_ingress_body(body: dict[str, Any]) -> dict[str, Any]:
 def _read_bearer_token(authorization: str | None) -> str | None:
     if not authorization:
         return None
-    prefix = "Bearer "
-    if not authorization.startswith(prefix):
+    scheme, separator, credentials = authorization.partition(" ")
+    if not separator or scheme.casefold() != "bearer":
         return None
-    return authorization[len(prefix) :].strip()
+    token = credentials.strip()
+    return token or None
 
 
 def _require_ingress_auth(authorization: str | None, expected_token: str | None) -> None:
@@ -147,7 +148,7 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         stop_event: asyncio.Event | None = None
         task: asyncio.Task[None] | None = None
-        if scheduler_enabled and any(item.enabled for item in config.schedules):
+        if scheduler_enabled:
             stop_event = asyncio.Event()
             task = asyncio.create_task(
                 _run_schedule_loop(
@@ -174,7 +175,7 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Call Baxter Daemon",
-        version="0.6.0",  # kept in sync with pyproject.toml
+        version="0.6.1",  # kept in sync with pyproject.toml
         description="Event-driven runtime with plugin system and rule engine",
         lifespan=lifespan,
     )
@@ -183,7 +184,12 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     @app.middleware("http")
     async def require_admin_api_key(request: Request, call_next):
         path = request.url.path
-        if path.startswith("/v1/") and not _is_ingress_execution_path(path):
+        admin_path = (
+            (path.startswith("/v1/") and not _is_ingress_execution_path(path))
+            or path == "/ui"
+            or path.startswith("/ui/")
+        )
+        if admin_path:
             try:
                 _require_ingress_auth(request.headers.get("Authorization"), api_key)
             except HTTPException as exc:

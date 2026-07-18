@@ -37,9 +37,16 @@ class TelegramBotApi:
         return f"{self.api_base}/file/bot{self.bot_token}"
 
     def _call(
-        self, method: str, payload: dict[str, Any] | None = None
+        self,
+        method: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        request_timeout: float | None = None,
     ) -> dict[str, Any] | list[dict[str, Any]]:
-        response = self._client.post(f"{self.base_url}/{method}", json=payload or {})
+        request_kwargs: dict[str, Any] = {"json": payload or {}}
+        if request_timeout is not None:
+            request_kwargs["timeout"] = request_timeout
+        response = self._client.post(f"{self.base_url}/{method}", **request_kwargs)
         response.raise_for_status()
         data = response.json()
         if not data.get("ok", False):
@@ -102,7 +109,11 @@ class TelegramBotApi:
             payload["offset"] = offset
         if allowed_updates is not None:
             payload["allowed_updates"] = allowed_updates
-        result = self._call("getUpdates", payload)
+        result = self._call(
+            "getUpdates",
+            payload,
+            request_timeout=max(20.0, float(timeout) + 5.0),
+        )
         return self._expect_list("getUpdates", result)
 
     def send_message(

@@ -1,1 +1,1 @@
---8<-- "../../packages/tg-agent-cli/docs/daemon-api.md"
+--8<-- "packages/tg-agent-cli/docs/daemon-api.md"

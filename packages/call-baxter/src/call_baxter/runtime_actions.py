@@ -38,6 +38,18 @@ class ActionRunner:
         if executor is None:
             result = ActionResult(ok=True, code='dry-run', message='no executor registered', outputs={'action_ref': action_ref})
         else:
-            result = executor(action, self.runtime_context)
+            try:
+                raw_result = executor(action, self.runtime_context)
+                result = (
+                    raw_result
+                    if isinstance(raw_result, ActionResult)
+                    else ActionResult.model_validate(raw_result)
+                )
+            except Exception as exc:
+                result = ActionResult(
+                    ok=False,
+                    code='executor-error',
+                    message=f'{type(exc).__name__}: {exc}',
+                )
         self.db.finish_action(action_ref, 'ok' if result.ok else 'error', result.model_dump(), None if result.ok else result.message)
         return action_ref, result

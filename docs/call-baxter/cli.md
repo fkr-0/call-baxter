@@ -1,1 +1,1 @@
---8<-- "../../packages/call-baxter/docs/cli.md"
+--8<-- "packages/call-baxter/docs/cli.md"

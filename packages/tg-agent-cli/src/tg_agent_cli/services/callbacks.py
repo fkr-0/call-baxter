@@ -3,7 +3,7 @@ from __future__ import annotations
 from ..domain.models import CallbackQueryDetail, CallbackQuerySummary
 from ..refs import make_user_ref
 from ..store.db import Database
-from .parsing import parse_dt, parse_json_field
+from .parsing import parse_dt, parse_json_field, validate_limit
 
 
 class CallbackQueryService:
@@ -11,6 +11,7 @@ class CallbackQueryService:
         self.db = db
 
     def list_callbacks(self, *, message_ref: str | None = None, answered: bool | None = None, limit: int = 100) -> list[CallbackQuerySummary]:
+        validate_limit(limit)
         sql = 'SELECT ref, message_ref, from_user_id, data, answered, received_at FROM tg_callback_queries'
         clauses: list[str] = []
         params: list[object] = []

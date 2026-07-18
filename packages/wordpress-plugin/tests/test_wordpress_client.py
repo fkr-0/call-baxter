@@ -28,6 +28,27 @@ def test_upload_media_sends_content_headers_and_parses_response() -> None:
     assert len(seen) == 1
 
 
+def test_delete_media_uses_force_delete_endpoint() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == 'DELETE'
+        assert request.url.path == '/wp-json/wp/v2/media/501'
+        assert request.url.params['force'] == 'true'
+        return httpx.Response(
+            200,
+            headers={'content-type': 'application/json'},
+            json={'deleted': True, 'previous': {'id': 501}},
+        )
+
+    client = WordPressClient(
+        base_url='https://wp.local',
+        username='bot',
+        app_password='pass',
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert client.delete_media(501)['deleted'] is True
+
+
 def test_create_post_falls_back_to_index_php_when_primary_response_is_not_json() -> None:
     seen: list[httpx.Request] = []
 
@@ -48,6 +69,43 @@ def test_create_post_falls_back_to_index_php_when_primary_response_is_not_json()
 
     assert result.id == 701
     assert str(result.link) == 'https://wp.local/hello'
+    assert [request.url.path for request in seen] == ['/wp-json/wp/v2/posts', '/index.php']
+
+
+def test_create_post_falls_back_when_pretty_rest_route_returns_html_404() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == '/wp-json/wp/v2/posts':
+            return httpx.Response(
+                404,
+                headers={'content-type': 'text/html; charset=UTF-8'},
+                text='<html>Not found</html>',
+            )
+        assert request.url.path == '/index.php'
+        assert request.url.params['rest_route'] == '/wp/v2/posts'
+        return httpx.Response(
+            201,
+            headers={'content-type': 'application/hal+json'},
+            json={
+                'id': 702,
+                'link': 'https://wp.local/fallback',
+                'title': {'rendered': 'Fallback'},
+                'content': {'rendered': '<p>Body</p>'},
+            },
+        )
+
+    client = WordPressClient(
+        base_url='https://wp.local',
+        username='bot',
+        app_password='pass',
+        transport=httpx.MockTransport(handler),
+    )
+
+    result = client.create_post(title='Fallback', content_html='<p>Body</p>')
+
+    assert result.id == 702
     assert [request.url.path for request in seen] == ['/wp-json/wp/v2/posts', '/index.php']
 
 
@@ -75,3 +133,36 @@ def test_update_post_and_tag_helpers_use_expected_rest_endpoints() -> None:
     assert client.list_tags_by_slug('hello')[0].id == 9
     assert client.create_tag(name='World', slug='world').id == 10
     assert seen == [('PATCH', '/wp-json/wp/v2/posts/701'), ('GET', '/wp-json/wp/v2/tags'), ('POST', '/wp-json/wp/v2/tags')]
+
+
+def test_list_posts_by_slug_includes_private_statuses_and_edit_context() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == 'GET'
+        assert request.url.path == '/wp-json/wp/v2/posts'
+        assert request.url.params['slug'] == 'tg-message-1-cb-deadbeef'
+        assert request.url.params['status'] == 'any'
+        assert request.url.params['context'] == 'edit'
+        assert request.url.params['per_page'] == '10'
+        return httpx.Response(
+            200,
+            headers={'content-type': 'application/json'},
+            json=[
+                {
+                    'id': 704,
+                    'link': 'https://wp.local/recovered',
+                    'title': {'rendered': 'Recovered'},
+                    'content': {'rendered': '<p>Recovered</p>'},
+                }
+            ],
+        )
+
+    client = WordPressClient(
+        base_url='https://wp.local',
+        username='bot',
+        app_password='pass',
+        transport=httpx.MockTransport(handler),
+    )
+
+    posts = client.list_posts_by_slug('tg-message-1-cb-deadbeef')
+
+    assert [post.id for post in posts] == [704]

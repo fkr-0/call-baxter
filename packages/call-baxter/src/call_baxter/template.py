@@ -6,12 +6,13 @@ from typing import Any
 from .models import ActionResult, EventEnvelope
 
 _TEMPLATE_PATTERN = re.compile(r'\{\{\s*([^}]+?)\s*\}\}')
+_UNRESOLVED = object()
 
 
 def render_payload(value: Any, event: EventEnvelope, result: ActionResult | None = None) -> Any:
     if isinstance(value, str):
         exact = _render_exact(value, event, result)
-        if exact is not None:
+        if exact is not _UNRESOLVED:
             return exact
         return _render_string(value, event, result)
     if isinstance(value, list):
@@ -39,7 +40,7 @@ def _render_exact(value: str, event: EventEnvelope, result: ActionResult | None)
         for key, val in result.outputs.items():
             if value == f'{{{{ result.outputs.{key} }}}}':
                 return val
-    return None
+    return _UNRESOLVED
 
 
 def _render_string(value: str, event: EventEnvelope, result: ActionResult | None) -> str:

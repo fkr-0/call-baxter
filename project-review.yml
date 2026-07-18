@@ -4,59 +4,116 @@ project_review:
     review_date: '2026-07-18'
     reviewer: GPT-5.6 Thinking
     repository_root: /home/user/work/code/call-baxter
-    scope: release-readiness review for the coordinated v0.6.0 release
+    scope: fourth hardening and release-readiness review for coordinated v0.6.1
   current_state:
     summary: >
       The repository now has a canonical root verification gate, CI workflows,
       package tests, linting, typing, builds, Compose validation, Docker hardening
       checks, docs command checks, quality/architecture invariants, release-version
-      consistency checks, and coverage floors. The staged TGEX replacement changes
-      build successfully as coordinated 0.6.0 artifacts.
+      consistency checks, and coverage floors. The coordinated 0.6.1 tree now also
+      includes crash-recoverable WordPress publication idempotency, strict atomic
+      reload, independent cross-process schedule leases, poison-update quarantine,
+      source-version ordering, strict plugin-contract registration, bounded daemon
+      queries, deterministic HTTP-client lifetime management, renewable lease
+      heartbeats, atomic Telegram projection visibility, and tracked WordPress media
+      reconciliation. Fourth-pass fencing additionally rejects expired completion,
+      protects shared scheduler backoff, makes WordPress publication ownership
+      renewable and non-stealable across remote side effects, and guards deterministic
+      Telegram files by committed references and filesystem identity.
     release_readiness:
       status: ready
       rationale: >
-        The canonical full verification gate passes with 219 tests, all lint and
-        type checks, all package builds, infrastructure checks, documentation checks,
-        repository hygiene, and coverage floors. No in-repository release blocker
-        remains. Credential rotation is an operator deployment step rather than a
-        source-release blocker.
+        The final canonical verification gate passes with 296 tests, all lint and
+        type checks, coordinated 0.6.1 source/wheel builds, Compose and hardening
+        validation, documentation and PDF builds, repository hygiene, and all
+        coverage floors. A local Docker smoke image also installs all three 0.6.1
+        packages, runs as the non-root service user, and exposes working CLI entrypoints.
+        No known source-level release blocker remains.
   verified_gates:
     root_verify:
       command: ./scripts/verify.sh
       status: passing
     release_version:
-      command: ./scripts/verify-release-version.sh v0.6.0
+      command: ./scripts/verify-release-version.sh v0.6.1
       status: passing
     packages:
       call_baxter:
-        tests: passing
+        tests: 168 passing
         ruff: passing
         mypy: passing
-        coverage_floor: passing
+        coverage: 87.08 percent
       tg_agent_cli:
-        tests: passing
+        tests: 69 passing
         ruff: passing
         mypy: passing
-        coverage_floor: passing
+        coverage: 79.51 percent
       wordpress_plugin:
-        tests: passing
+        tests: 59 passing
         ruff: passing
         mypy: passing
-        coverage_floor: passing
+        coverage: 89.71 percent
     infra:
       compose_config: passing
       docker_hardening: passing
       docker_subdir_layout: passing
       required_secret_placeholders: passing
+      docker_image_smoke:
+        image: call-baxter:0.6.1-smoke
+        status: passing
+        checks:
+          - coordinated installed package versions are 0.6.1
+          - runtime user is call-baxter with uid 10001
+          - container entrypoint and healthcheck are configured
+          - call-baxter and telegras2 CLI entrypoints start successfully
   remaining_known_work:
     cannot_verify_in_repo:
       - id: SEC-004
         reason: credential rotation requires out-of-band confirmation
-    architecture: []
+    architecture:
+      - id: WP-MEDIA-ORPHANS
+        severity: low
+        status: mitigated
+        reason: >
+          Successful uploads are recorded in publication_media before post creation
+          continues. Recovery checks the deterministic post slug, retains and maps
+          media when the post exists, and deletes proven-unattached create media when
+          it does not. Live publications are excluded, cleanup claims and renews each
+          candidate before remote work, and remote_created attempts are finalized
+          without being stolen. The cleanup action supports age thresholds, bounded
+          batches, retries, and dry-run reporting. A very small response-to-ledger
+          crash window and ambiguous update-attempt uploads still require operator review.
+      - id: SCHEDULE-LEASE-OVERRUN
+        severity: low
+        status: mitigated
+        reason: >
+          Both Call Baxter and native Telegram schedules renew active claims in the
+          background and reject renewal or completion after expiry. Completion validates
+          ownership, and a lease-losing worker cannot mutate shared scheduler backoff.
+          A database outage lasting longer than the lease can
+          still permit recovery by another worker, so external work remains
+          idempotency-keyed where possible.
+      - id: TG-PROJECTION-PARTIAL-VISIBILITY
+        severity: low
+        status: resolved
+        reason: >
+          Telegram media is prepared before a write transaction, then update, chat,
+          user, message, entity, callback/reaction, and media rows commit atomically.
+          Local temporary and newly finalized files are removed on rollback, but only
+          after committed-reference and inode checks prevent deletion of another
+          worker's file. Old unreferenced files are removed after successful edits;
+          cleanup failures remain conservative and do not invalidate committed rows.
+      - id: WP-MEDIA-UPDATE-AMBIGUITY
+        severity: low
+        status: accepted-risk
+        reason: >
+          Media uploaded during an interrupted update to an existing WordPress post
+          is tracked but not automatically deleted because the remote post may already
+          reference it. Inspect publication_media and WordPress before manual cleanup.
     tests: []
   recommendation:
     next: >
-      Commit the staged coordinated release and create annotated tag v0.6.0. Do not
-      create v0.2.0 for this tree: it would publish 0.6.0 package artifacts under a
-      conflicting repository tag. Rotate deployment credentials before production
-      cutover and push the commit and tag when remote authentication is available.
+      Commit the staged coordinated patch release and create annotated tag v0.6.1.
+      Rotate deployment credentials before production cutover and push the commit and
+      tag when remote authentication is available. Reserve v0.6.2 for later fixes;
+      this hardening remains backward-compatible patch scope and does not justify
+      skipping 0.6.1.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, cast
+from fnmatch import fnmatch
 import re
 
 import yaml
@@ -47,7 +48,7 @@ def dry_run_rule_source(source: str, event: dict[str, Any]) -> dict[str, Any]:
     raw_required_attrs = match.get("attrs")
     required_attrs: dict[str, Any] = raw_required_attrs if isinstance(raw_required_attrs, dict) else {}
     matched = bool(rule.get("enabled", True))
-    matched = matched and event.get("kind") == match.get("kind")
+    matched = matched and fnmatch(str(event.get("kind") or ""), str(match.get("kind") or ""))
     if match.get("source") is not None:
         matched = matched and event.get("source") == match.get("source")
     matched = matched and all(attrs.get(key) == value for key, value in required_attrs.items())

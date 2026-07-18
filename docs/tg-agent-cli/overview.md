@@ -1,1 +1,1 @@
---8<-- "../../packages/tg-agent-cli/README.md"
+--8<-- "packages/tg-agent-cli/README.md"

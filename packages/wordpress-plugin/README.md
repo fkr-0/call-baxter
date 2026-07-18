@@ -5,6 +5,7 @@ A call-baxter WordPress bridge plugin for rules that act on Telegram events.
 Main actions:
 - `wordpress.mirror_telegram_message`
 - `wordpress.flush_due_media_groups`
+- `wordpress.cleanup_orphan_media`
 
 Lower-level actions:
 - `wordpress.create_post`
@@ -25,22 +26,28 @@ actions:
       required_hashtag: "#blog"
 ```
 
-For Telegram media groups, the practical first slice is:
-- stage each fragment with `wordpress.mirror_telegram_message`
-- let the plugin buffer by `chat_id + media_group_id`
-- flush due groups with `wordpress.flush_due_media_groups`
-- create exactly one WordPress post from the assembled bundle
+For Telegram media groups, the normal new-message mirror rule is also the staging path:
+- configure `state_db_path` and `media_group_wait_seconds` on the plugin;
+- route each `telegram.message.new` event through one `wordpress.mirror_telegram_message` action;
+- let the plugin buffer messages carrying `media_group_id` by `chat_id + media_group_id`;
+- flush due groups with `wordpress.flush_due_media_groups`;
+- create exactly one WordPress post from the assembled bundle.
 
-See `docs/architecture.md` and `docs/cb-integration.md` for call-baxter rule/action shape and the responsibility split between the Telegram plugin and the WordPress plugin.
+Do not install a second broad new-message staging rule beside the mirror rule. Both would match the same update and invoke the action twice.
+
+See `docs/architecture.md`, `docs/cb-integration.md`, and `docs/e2e-telegram-webhook-to-wordpress.md` for the responsibility split, rule shape, and complete Docker deployment path.
 
 New in this build:
-- idempotent mapping store keyed by Telegram message ref and media-group key
-- duplicate deliveries are skipped once already mirrored
+- crash-recoverable idempotency state keyed by Telegram message ref and media-group key
+- deterministic WordPress slugs used to reconcile a remote post after a process crash
+- publication leases that suppress concurrent duplicate delivery across workers
+- duplicate deliveries are skipped once already mirrored or reconciled
 - Telegram edits update the existing WordPress post instead of creating a new one
 - hashtag-based post status routing (`status_by_hashtag`)
 - hashtag-based category routing (`category_ids_by_hashtag`)
 - WordPress tag syncing from hashtags (`sync_tags_from_hashtags`)
 - richer Telegram entity-aware HTML rendering for the mirrored body
+- a durable media-upload ledger with deterministic post reconciliation and safe cleanup of proven-unattached create media
 
 ## Loading in call-baxter
 
@@ -53,7 +60,16 @@ plugins:
       base_url: https://example.com
       username: wp-bot
       app_password: application-password-here
+      state_db_path: ./state/wp-publications.db
+      publication_lease_seconds: 30
+      publication_wait_seconds: 2
+      orphan_media_cleanup_after_seconds: 86400
+      orphan_media_cleanup_limit: 50
 ```
+
+`state_db_path` is required for crash recovery and cross-worker duplicate suppression. Without it, the plugin can still publish, but only WordPress's normal slug behavior protects against duplicate creates.
+
+`wordpress.flush_due_media_groups` performs bounded orphan-media reconciliation using the configured age and limit. Operators can also invoke `wordpress.cleanup_orphan_media` directly, first with `dry_run: true`, to inspect or accelerate cleanup.
 
 Entry-point discovery (after installing this package into the same environment as `call-baxter`):
 

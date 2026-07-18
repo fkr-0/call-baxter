@@ -1,1 +1,1 @@
---8<-- "../../packages/wordpress-plugin/README.md"
+--8<-- "packages/wordpress-plugin/README.md"

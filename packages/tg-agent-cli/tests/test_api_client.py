@@ -16,6 +16,22 @@ def test_telegram_bot_api_close_closes_owned_http_client() -> None:
     client.close.assert_called_once_with()
 
 
+def test_get_updates_extends_http_timeout_beyond_long_poll_timeout() -> None:
+    request_timeouts: list[dict[str, float]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        request_timeouts.append(request.extensions["timeout"])
+        return httpx.Response(200, json={"ok": True, "result": []})
+
+    with TelegramBotApi(
+        "123:test-token",
+        client=httpx.Client(transport=httpx.MockTransport(handler), timeout=20.0),
+    ) as api:
+        assert api.get_updates(timeout=30) == []
+
+    assert request_timeouts[0]["read"] == 35.0
+
+
 def test_set_webhook_sends_optional_secret_token() -> None:
     requests: list[httpx.Request] = []
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from ..domain.models import ChatDetail, ChatSummary, MessageDetail, MessageEntity, MessageSummary
 from ..store.db import Database
-from .parsing import parse_dt, parse_json_field
+from .parsing import parse_dt, parse_json_field, validate_limit
 
 
 class MessageQueryService:
@@ -17,6 +17,7 @@ class MessageQueryService:
         media_kind: str | None = None,
         limit: int = 100,
     ) -> list[MessageSummary]:
+        validate_limit(limit)
         sql = """
             SELECT m.ref, c.ref AS chat_ref, m.message_id, m.date_ts, u.ref AS from_user_ref,
                    COALESCE(m.text, m.caption) AS text_preview, m.media_kind, m.is_outbound,
@@ -110,6 +111,7 @@ class MessageQueryService:
         ]
 
     def list_chats(self, search: str | None = None, type_filter: str | None = None, limit: int = 100) -> list[ChatSummary]:
+        validate_limit(limit)
         sql = 'SELECT ref, chat_id, type, title, username, first_name, last_seen_at FROM tg_chats'
         params: list[object] = []
         clauses: list[str] = []

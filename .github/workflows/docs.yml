@@ -37,8 +37,23 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Build site
-        run: uvx --with mkdocs-material mkdocs build --strict
+      - name: Install PDF renderer libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            libharfbuzz-subset0 \
+            libpango-1.0-0 \
+            libpangoft2-1.0-0
+
+      - name: Build searchable site and PDF
+        run: ./scripts/build-docs-pdf.sh
+
+      - name: Upload documentation PDF
+        uses: actions/upload-artifact@v4
+        with:
+          name: call-baxter-documentation-pdf
+          path: site/assets/call-baxter-documentation.pdf
+          if-no-files-found: error
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

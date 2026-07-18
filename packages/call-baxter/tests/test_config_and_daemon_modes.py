@@ -155,6 +155,32 @@ def test_load_plugins_wraps_import_errors() -> None:
         load_plugins(registry, [PluginSpec(module="tests.missing_plugin")])
 
 
+def test_environment_default_uses_shell_colon_dash_semantics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rules_dir = tmp_path / 'rules.d'
+    rules_dir.mkdir()
+    config_path = tmp_path / 'config.yml'
+    config_path.write_text(
+        '\n'.join(
+            [
+                'plugins: []',
+                f'rules_dir: {rules_dir}',
+                'schedules:',
+                '  - name: heartbeat',
+                '    poller: system.heartbeat',
+                '    interval_seconds: ${EMPTY_INTERVAL:-60}',
+            ]
+        ),
+        encoding='utf-8',
+    )
+    monkeypatch.setenv('EMPTY_INTERVAL', '')
+
+    config = RuntimeFileConfig.load(config_path)
+
+    assert config.schedules[0].interval_seconds == 60
+
+
 def test_http_runtime_client_maps_endpoints() -> None:
     seen: list[tuple[str, str, str | None]] = []
 

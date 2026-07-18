@@ -177,6 +177,13 @@ def test_tgex_legacy_webhook_health_and_introspection(monkeypatch, tmp_path: Pat
             ).status_code
             == 403
         )
+        assert (
+            client.get(
+                "/internal/introspection/chats",
+                headers={"Authorization": "bearer inspect-me"},
+            ).status_code
+            == 200
+        )
 
 
 def test_tgex_webhook_can_require_telegram_secret_header(monkeypatch, tmp_path: Path) -> None:
@@ -469,12 +476,23 @@ def test_schedule_error_backoff_suppresses_immediate_retry() -> None:
                 {
                     "name": "telegram",
                     "poller": "telegram.updates",
+                    "interval_seconds": 60,
                     "config": {"error_backoff_seconds": 30},
                 }
             ]
 
-        def mark_schedule_run(self, _name: str) -> None:
+        def try_claim_schedule(
+            self,
+            _name: str,
+            *,
+            now_iso: str,
+            lease_seconds: float,
+        ) -> str:
+            return 'claim-1'
+
+        def finish_schedule_run(self, _name: str, _token: str) -> bool:
             self.marked += 1
+            return True
 
         def get_plugin_state(self, namespace: str, key: str, default=None):
             return self.state.get((namespace, key), default)

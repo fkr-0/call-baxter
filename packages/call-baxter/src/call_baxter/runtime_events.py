@@ -25,10 +25,7 @@ class EventBus:
             raise KeyError(f'unknown ingress: {name}')
         refs: list[str] = []
         for event in handler(payload):
-            try:
-                refs.append(self.publish_event(event).event_ref)
-            except Exception as exc:
-                refs.append(f'error:{exc}')
+            refs.append(self.publish_event(event).event_ref)
         return IngressResult(ingress_name=name, emitted_refs=refs)
 
     def run_poller(self, name: str, config: dict[str, Any] | None = None) -> PollerRunResult:
@@ -39,10 +36,7 @@ class EventBus:
         refs: list[str] = []
         poller_config = config or {}
         for event in _run_poller_handler(handler, poller_config, self.rules.actions.runtime_context):
-            try:
-                refs.append(self.publish_event(event).event_ref)
-            except Exception as exc:
-                refs.append(f'error:{exc}')
+            refs.append(self.publish_event(event).event_ref)
         return PollerRunResult(poller_name=name, emitted_refs=refs)
 
 

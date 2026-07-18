@@ -1,1 +1,1 @@
---8<-- "../../packages/call-baxter/docs/telegram-plugin.md"
+--8<-- "packages/call-baxter/docs/telegram-plugin.md"

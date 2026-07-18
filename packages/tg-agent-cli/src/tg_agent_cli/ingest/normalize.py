@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+import hashlib
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
+from uuid import uuid4
 
 from ..api.client import TelegramBotApi
 from ..config import resolve_media_path
@@ -66,6 +69,27 @@ class NormalizedMedia:
     height: int | None
     duration_seconds: int | None
     raw_media: dict[str, Any]
+
+
+DownloadStatus = Literal['pending', 'downloaded', 'failed', 'skipped']
+
+
+@dataclass(frozen=True)
+class PreparedMedia:
+    media: NormalizedMedia
+    storage_mode: StorageMode
+    download_status: DownloadStatus
+    local_path: str | None = None
+    temporary_path: Path | None = None
+    content_blob: bytes | None = None
+    download_error: str | None = None
+
+
+@dataclass(frozen=True)
+class FinalizedMediaFile:
+    path: Path
+    device: int
+    inode: int
 
 
 def _ts(value: int | None) -> str | None:
@@ -193,6 +217,16 @@ def _extract_file_unique_id(message: dict[str, Any]) -> str | None:
     return media_items[0].telegram_file_unique_id if media_items else None
 
 
+def _safe_media_filename(file_name: str | None, file_path: str, file_id: str) -> str:
+    """Return a single safe path component for Telegram-provided media names."""
+    candidate = file_name or PurePosixPath(file_path.replace('\\', '/')).name
+    candidate = PurePosixPath(str(candidate).replace('\\', '/')).name
+    candidate = candidate.replace('\x00', '').strip()
+    if candidate in {'', '.', '..'}:
+        return f'{file_id}.bin'
+    return candidate
+
+
 def _replace_entities(db: Database, message_ref: str, part: str, entities: Any) -> None:
     db.execute('DELETE FROM tg_message_entities WHERE message_ref = ? AND part = ?', (message_ref, part))
     if not isinstance(entities, list):
@@ -267,7 +301,13 @@ def _extract_media_items(message: dict[str, Any]) -> list[NormalizedMedia]:
     return items
 
 
-def _upsert_message(db: Database, message: dict[str, Any], kind: str, update_row_id: int | None, now: str) -> str:
+def _upsert_message(
+    db: Database,
+    message: dict[str, Any],
+    kind: str,
+    update_row_id: int | None,
+    now: str,
+) -> tuple[str, bool]:
     chat = message['chat']
     chat_id = chat['id']
     message_id = message['message_id']
@@ -310,6 +350,8 @@ def _upsert_message(db: Database, message: dict[str, Any], kind: str, update_row
           is_outbound=excluded.is_outbound,
           raw_message=excluded.raw_message,
           updated_at=excluded.updated_at
+        WHERE COALESCE(excluded.edit_date_ts, excluded.date_ts, '') >=
+              COALESCE(tg_messages.edit_date_ts, tg_messages.date_ts, '')
         """,
         (
             message_ref,
@@ -337,48 +379,109 @@ def _upsert_message(db: Database, message: dict[str, Any], kind: str, update_row
             now,
         ),
     )
-    _replace_entities(db, message_ref, 'text', message.get('entities'))
-    _replace_entities(db, message_ref, 'caption', message.get('caption_entities'))
-    return message_ref
+    current = db.query_one(
+        'SELECT update_row_id FROM tg_messages WHERE chat_id = ? AND message_id = ?',
+        (chat_id, message_id),
+    )
+    accepted = current is not None and current['update_row_id'] == update_row_id
+    if accepted:
+        _replace_entities(db, message_ref, 'text', message.get('entities'))
+        _replace_entities(db, message_ref, 'caption', message.get('caption_entities'))
+    return message_ref, accepted
+
+
+def _prepare_media_payloads(
+    *,
+    db: Database,
+    message_ref: str,
+    message: dict[str, Any],
+    api: TelegramBotApi | None,
+    media_policy: MediaPolicy,
+) -> list[PreparedMedia]:
+    prepared: list[PreparedMedia] = []
+    for media in _extract_media_items(message):
+        storage_mode = media_policy.storage_mode
+        download_status: DownloadStatus = 'pending'
+        local_path: str | None = None
+        temporary_path: Path | None = None
+        content_blob: bytes | None = None
+        download_error: str | None = None
+
+        if not media.telegram_file_id or storage_mode == 'skip':
+            download_status = 'skipped' if storage_mode == 'skip' else 'pending'
+        elif api is None:
+            download_status = 'pending'
+        else:
+            try:
+                file_info = api.get_file(media.telegram_file_id)
+                file_path = str(file_info['file_path'])
+                if storage_mode == 'blob':
+                    content_blob = api.download_file_bytes(file_path)
+                elif storage_mode == 'file':
+                    base_dir = media_policy.resolved_base_dir()
+                    assert base_dir is not None
+                    filename = _safe_media_filename(
+                        media.file_name,
+                        file_path,
+                        media.telegram_file_id,
+                    )
+                    identity = media.telegram_file_unique_id or media.telegram_file_id
+                    identity_dir = hashlib.sha256(identity.encode('utf-8')).hexdigest()[:16]
+                    target = (
+                        base_dir
+                        / message_ref.replace(':', '_').replace('/', '_')
+                        / identity_dir
+                        / f'{media.ordinal:02d}-{filename}'
+                    )
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    local_path = str(target)
+                    committed_cache = target.exists() and db.query_one(
+                        'SELECT 1 FROM tg_message_media WHERE local_path = ? LIMIT 1',
+                        (local_path,),
+                    ) is not None
+                    if not committed_cache:
+                        temporary_path = target.with_name(
+                            f'.{target.name}.{uuid4().hex}.part'
+                        )
+                        temporary_path.write_bytes(api.download_file_bytes(file_path))
+                download_status = 'downloaded'
+            except Exception as exc:  # pragma: no cover - defensive remote path
+                download_status = 'failed'
+                download_error = str(exc)
+                if temporary_path is not None:
+                    temporary_path.unlink(missing_ok=True)
+                    temporary_path = None
+
+        prepared.append(
+            PreparedMedia(
+                media=media,
+                storage_mode=storage_mode,
+                download_status=download_status,
+                local_path=local_path,
+                temporary_path=temporary_path,
+                content_blob=content_blob,
+                download_error=download_error,
+            )
+        )
+    return prepared
 
 
 def _store_media_payload(
     db: Database,
     *,
     message_ref: str,
-    media: NormalizedMedia,
+    prepared: PreparedMedia,
     now: str,
-    api: TelegramBotApi | None,
-    media_policy: MediaPolicy,
+    created_files: list[FinalizedMediaFile],
 ) -> None:
-    storage_mode = media_policy.storage_mode
-    download_status: Literal['pending', 'downloaded', 'failed', 'skipped'] = 'pending'
-    local_path: str | None = None
-    content_blob: bytes | None = None
-    download_error: str | None = None
-
-    if not media.telegram_file_id or storage_mode == 'skip':
-        download_status = 'skipped' if storage_mode == 'skip' else 'pending'
-    elif api is None:
-        download_status = 'pending'
-    else:
-        try:
-            file_info = api.get_file(media.telegram_file_id)
-            file_path = str(file_info['file_path'])
-            if storage_mode == 'blob':
-                content_blob = api.download_file_bytes(file_path)
-            elif storage_mode == 'file':
-                base_dir = media_policy.resolved_base_dir()
-                assert base_dir is not None
-                filename = media.file_name or Path(file_path).name or f'{media.telegram_file_id}.bin'
-                target = base_dir / message_ref.replace(':', '_').replace('/', '_') / f'{media.ordinal:02d}-{filename}'
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(api.download_file_bytes(file_path))
-                local_path = str(target)
-            download_status = 'downloaded'
-        except Exception as exc:  # pragma: no cover - simple defensive path
-            download_status = 'failed'
-            download_error = str(exc)
+    media = prepared.media
+    if prepared.temporary_path is not None and prepared.local_path is not None:
+        target = Path(prepared.local_path)
+        prepared.temporary_path.replace(target)
+        stat = target.stat()
+        created_files.append(
+            FinalizedMediaFile(path=target, device=stat.st_dev, inode=stat.st_ino)
+        )
 
     row_id = db.execute(
         """
@@ -402,11 +505,11 @@ def _store_media_payload(
             media.width,
             media.height,
             media.duration_seconds,
-            storage_mode,
-            download_status,
-            local_path,
-            content_blob,
-            download_error,
+            prepared.storage_mode,
+            prepared.download_status,
+            prepared.local_path,
+            prepared.content_blob,
+            prepared.download_error,
             json.dumps(media.raw_media),
             now,
             now,
@@ -419,14 +522,103 @@ def _replace_media(
     db: Database,
     *,
     message_ref: str,
-    message: dict[str, Any],
+    prepared_media: list[PreparedMedia],
     now: str,
-    api: TelegramBotApi | None,
-    media_policy: MediaPolicy,
-) -> None:
+    created_files: list[FinalizedMediaFile],
+) -> list[str]:
+    old_rows = db.query_all(
+        'SELECT local_path FROM tg_message_media WHERE message_ref = ? AND local_path IS NOT NULL',
+        (message_ref,),
+    )
     db.execute('DELETE FROM tg_message_media WHERE message_ref = ?', (message_ref,))
-    for media in _extract_media_items(message):
-        _store_media_payload(db, message_ref=message_ref, media=media, now=now, api=api, media_policy=media_policy)
+    for prepared in prepared_media:
+        _store_media_payload(
+            db,
+            message_ref=message_ref,
+            prepared=prepared,
+            now=now,
+            created_files=created_files,
+        )
+    return [str(row['local_path']) for row in old_rows]
+
+
+def _message_would_be_accepted(db: Database, message: dict[str, Any]) -> bool:
+    chat = message.get('chat')
+    if not isinstance(chat, dict) or 'id' not in chat or 'message_id' not in message:
+        return False
+    row = db.query_one(
+        'SELECT date_ts, edit_date_ts FROM tg_messages WHERE chat_id = ? AND message_id = ?',
+        (chat['id'], message['message_id']),
+    )
+    if row is None:
+        return True
+    incoming = _ts(message.get('edit_date')) or _ts(message.get('date')) or ''
+    current = str(row['edit_date_ts'] or row['date_ts'] or '')
+    return incoming >= current
+
+
+def _cleanup_prepared_media(
+    db: Database,
+    prepared_media: list[PreparedMedia],
+    created_files: list[FinalizedMediaFile],
+) -> None:
+    for prepared in prepared_media:
+        if prepared.temporary_path is not None:
+            with suppress(OSError):
+                prepared.temporary_path.unlink(missing_ok=True)
+    _cleanup_finalized_media_files(db, created_files)
+
+
+def _cleanup_finalized_media_files(
+    db: Database,
+    finalized_files: list[FinalizedMediaFile],
+) -> None:
+    for finalized in finalized_files:
+        try:
+            still_referenced = db.query_one(
+                'SELECT 1 FROM tg_message_media WHERE local_path = ? LIMIT 1',
+                (str(finalized.path),),
+            )
+        except Exception:
+            continue
+        if still_referenced is not None:
+            continue
+        try:
+            current = finalized.path.stat()
+        except OSError:
+            continue
+        if current.st_dev != finalized.device or current.st_ino != finalized.inode:
+            continue
+        with suppress(OSError):
+            finalized.path.unlink(missing_ok=True)
+        for parent in (finalized.path.parent, finalized.path.parent.parent):
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+
+
+def _cleanup_obsolete_media_files(db: Database, paths: list[str]) -> None:
+    for raw_path in dict.fromkeys(paths):
+        try:
+            still_referenced = db.query_one(
+                'SELECT 1 FROM tg_message_media WHERE local_path = ? LIMIT 1',
+                (raw_path,),
+            )
+        except Exception:
+            # Cleanup is best effort. Never delete a file when reference state
+            # cannot be verified, and never report a committed ingest as failed
+            # merely because post-commit housekeeping encountered a DB outage.
+            continue
+        if still_referenced is None:
+            path = Path(raw_path)
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
+            for parent in (path.parent, path.parent.parent):
+                try:
+                    parent.rmdir()
+                except OSError:
+                    break
 
 
 def ingest_update(
@@ -440,7 +632,6 @@ def ingest_update(
 ) -> str:
     media_policy = media_policy or MediaPolicy()
     now = db.now()
-    bot_id = db.ensure_bot(bot_ref)
     update_type = _detect_update_type(update)
     message_like = None
     for key in MESSAGE_KEYS:
@@ -452,6 +643,59 @@ def ingest_update(
     elif update_type in {'message_reaction', 'message_reaction_count'}:
         reaction = update[update_type]
         message_like = {'chat': reaction['chat'], 'message_id': reaction['message_id']}
+
+    prepared_media: list[PreparedMedia] = []
+    if isinstance(message_like, dict) and _message_would_be_accepted(db, message_like):
+        chat_value = message_like.get('chat')
+        if isinstance(chat_value, dict) and 'id' in chat_value and 'message_id' in message_like:
+            prepared_media = _prepare_media_payloads(
+                db=db,
+                message_ref=make_message_ref(chat_value['id'], message_like['message_id']),
+                message=message_like,
+                api=api,
+                media_policy=media_policy,
+            )
+
+    created_files: list[FinalizedMediaFile] = []
+    obsolete_paths: list[str] = []
+    try:
+        with db.transaction():
+            ref, obsolete_paths = _persist_update(
+                db,
+                bot_ref=bot_ref,
+                source=source,
+                update=update,
+                update_type=update_type,
+                message_like=message_like,
+                prepared_media=prepared_media,
+                now=now,
+                created_files=created_files,
+            )
+    except Exception:
+        _cleanup_prepared_media(db, prepared_media, created_files)
+        raise
+    for prepared in prepared_media:
+        if prepared.temporary_path is not None:
+            with suppress(OSError):
+                prepared.temporary_path.unlink(missing_ok=True)
+    _cleanup_obsolete_media_files(db, obsolete_paths)
+    return ref
+
+
+def _persist_update(
+    db: Database,
+    *,
+    bot_ref: str,
+    source: str,
+    update: dict[str, Any],
+    update_type: str,
+    message_like: dict[str, Any] | None,
+    prepared_media: list[PreparedMedia],
+    now: str,
+    created_files: list[FinalizedMediaFile],
+) -> tuple[str, list[str]]:
+    bot_id = db.ensure_bot(bot_ref)
+    obsolete_paths: list[str] = []
 
     chat = _extract_chat(message_like)
     update_id = update.get('update_id')
@@ -517,8 +761,17 @@ def ingest_update(
         _upsert_chat(db, chat, now)
 
     if update_type in MESSAGE_KEYS and isinstance(message_like, dict):
-        message_ref = _upsert_message(db, message_like, update_type, update_row_id, now)
-        _replace_media(db, message_ref=message_ref, message=message_like, now=now, api=api, media_policy=media_policy)
+        message_ref, accepted = _upsert_message(db, message_like, update_type, update_row_id, now)
+        if accepted:
+            obsolete_paths.extend(
+                _replace_media(
+                    db,
+                    message_ref=message_ref,
+                    prepared_media=prepared_media,
+                    now=now,
+                    created_files=created_files,
+                )
+            )
     elif update_type == 'callback_query':
         callback = update['callback_query']
         from_user = callback.get('from')
@@ -529,8 +782,17 @@ def ingest_update(
             from_user_id = None
         if isinstance(message_like, dict) and 'chat' in message_like:
             _upsert_chat(db, message_like['chat'], now)
-            message_ref = _upsert_message(db, message_like, 'message', update_row_id, now)
-            _replace_media(db, message_ref=message_ref, message=message_like, now=now, api=api, media_policy=media_policy)
+            message_ref, accepted = _upsert_message(db, message_like, 'message', update_row_id, now)
+            if accepted:
+                obsolete_paths.extend(
+                    _replace_media(
+                        db,
+                        message_ref=message_ref,
+                        prepared_media=prepared_media,
+                        now=now,
+                        created_files=created_files,
+                    )
+                )
         else:
             message_ref = None
         db.execute(
@@ -566,7 +828,7 @@ def ingest_update(
         else:
             actor_user_id = None
         if not isinstance(chat, dict) or 'id' not in chat or 'message_id' not in reaction:
-            return ref
+            return ref, obsolete_paths
         _upsert_chat(db, chat, now)
         message_ref = make_message_ref(chat['id'], reaction['message_id'])
         db.execute(
@@ -588,4 +850,4 @@ def ingest_update(
             ),
         )
 
-    return ref
+    return ref, obsolete_paths

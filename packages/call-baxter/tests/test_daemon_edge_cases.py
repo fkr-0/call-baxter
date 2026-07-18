@@ -50,6 +50,9 @@ def test_daemon_helpers_parse_bearer_tokens_unwrap_payloads_and_choose_uvicorn_b
     assert _read_bearer_token(None) is None
     assert _read_bearer_token('Basic abc') is None
     assert _read_bearer_token('Bearer  secret-token  ') == 'secret-token'
+    assert _read_bearer_token('bearer lower-case-scheme') == 'lower-case-scheme'
+    assert _read_bearer_token('BEARER upper-case-scheme') == 'upper-case-scheme'
+    assert _read_bearer_token('Bearer ') is None
 
     assert _unwrap_ingress_body({'payload': {'ok': True}, 'ignored': True}) == {'ok': True}
     assert _unwrap_ingress_body({'payload': 'not-a-dict', 'ok': True}) == {
@@ -114,6 +117,20 @@ def test_non_ingress_v1_routes_require_api_key_when_configured(
     assert missing.json()['detail'] == 'Missing bearer token'
     assert invalid.status_code == 403
     assert invalid.json()['detail'] == 'Invalid token'
+    assert valid.status_code == 200
+
+
+def test_ui_routes_require_admin_api_key_when_configured(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    client = _client(tmp_path, monkeypatch, api_key='admin-token')
+
+    missing = client.get('/ui')
+    invalid = client.get('/ui/rules', headers={'Authorization': 'Bearer wrong-token'})
+    valid = client.get('/ui', headers={'Authorization': 'bearer admin-token'})
+
+    assert missing.status_code == 401
+    assert invalid.status_code == 403
     assert valid.status_code == 200
 
 

@@ -77,3 +77,11 @@ def test_render_payload_without_subject_or_result_uses_empty_subject_and_keeps_r
 
     assert render_payload('{{ event.subject_ref }}', event) == ''
     assert render_payload('{{ result.code }}', event) == '{{ result.code }}'
+
+
+def test_render_payload_preserves_exact_none_values() -> None:
+    event = _event().model_copy(update={'attrs': {**_event().attrs, 'optional': None}})
+    result = ActionResult(ok=True, outputs={'optional': None})
+
+    assert render_payload('{{ event.attrs.optional }}', event) is None
+    assert render_payload('{{ result.outputs.optional }}', event, result) is None

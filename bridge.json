@@ -133,6 +133,35 @@
       "timeoutMs": 120000,
       "category": "build"
     },
+    "docs-site": {
+      "run": [
+        "bash",
+        "-lc",
+        "./scripts/build-docs.sh"
+      ],
+      "description": "Build the searchable MkDocs site with strict validation",
+      "timeoutMs": 120000,
+      "category": "build"
+    },
+    "docs-pdf": {
+      "run": [
+        "bash",
+        "-lc",
+        "./scripts/build-docs-pdf.sh"
+      ],
+      "description": "Build the strict MkDocs site and combined PDF artifact",
+      "timeoutMs": 180000,
+      "category": "build"
+    },
+    "docs-serve": {
+      "run": [
+        "bash",
+        "-lc",
+        "uv run --project tools/docs --locked mkdocs serve"
+      ],
+      "description": "Serve the documentation locally with live reload",
+      "category": "dev"
+    },
     "compose-config": {
       "run": [
         "bash",

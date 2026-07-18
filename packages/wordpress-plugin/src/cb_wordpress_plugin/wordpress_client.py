@@ -36,8 +36,8 @@ class WordPressClient:
         return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"
 
     def _is_json_response(self, response: httpx.Response) -> bool:
-        content_type = response.headers.get("content-type", "").lower()
-        return "application/json" in content_type
+        content_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+        return content_type == "application/json" or content_type.endswith("+json")
 
     def _post_endpoint(self, post_type: str) -> str:
         return {"post": "posts", "page": "pages"}.get(post_type, post_type)
@@ -69,8 +69,10 @@ class WordPressClient:
                 content=content,
                 timeout=timeout,
             )
-            response.raise_for_status()
-            if not self._is_json_response(response):
+            primary_needs_fallback = response.status_code in {404, 405} or (
+                response.is_success and not self._is_json_response(response)
+            )
+            if primary_needs_fallback:
                 response = client.request(
                     method,
                     fallback_url,
@@ -80,7 +82,12 @@ class WordPressClient:
                     content=content,
                     timeout=timeout,
                 )
-                response.raise_for_status()
+            response.raise_for_status()
+            if not self._is_json_response(response):
+                raise ValueError(
+                    f"WordPress REST endpoint returned non-JSON content type "
+                    f"{response.headers.get('content-type', '')!r}"
+                )
             return response.json()
 
     def upload_media(self, *, filename: str, content_type: str, data: bytes) -> WPMediaResponse:
@@ -93,6 +100,21 @@ class WordPressClient:
             "POST", "wp/v2/media", headers=headers, content=data, timeout=60.0
         )
         return WPMediaResponse.model_validate(payload)
+
+    def delete_media(self, media_id: int, *, force: bool = True) -> dict[str, Any]:
+        """Permanently remove a media item created by an incomplete publication."""
+        body = self._request_json(
+            "DELETE",
+            f"wp/v2/media/{int(media_id)}",
+            headers=self._auth_header(),
+            params={"force": "true" if force else "false"},
+            timeout=30.0,
+        )
+        if not isinstance(body, dict):
+            raise TypeError(
+                f"WordPress media deletion expected object, got {type(body).__name__}"
+            )
+        return body
 
     def create_post(
         self,
@@ -166,6 +188,25 @@ class WordPressClient:
             timeout=30.0,
         )
         return WPPostResponse.model_validate(body)
+
+    def list_posts_by_slug(
+        self,
+        slug: str,
+        *,
+        post_type: str = "post",
+    ) -> list[WPPostResponse]:
+        """Find posts by an exact stable slug, including non-public statuses."""
+        endpoint = self._post_endpoint(post_type)
+        body = self._request_json(
+            "GET",
+            f"wp/v2/{endpoint}",
+            headers=self._auth_header(),
+            params={"slug": slug, "status": "any", "context": "edit", "per_page": 10},
+            timeout=15.0,
+        )
+        if not isinstance(body, list):
+            raise TypeError(f"WordPress post lookup expected list, got {type(body).__name__}")
+        return [WPPostResponse.model_validate(item) for item in body]
 
     def list_tags_by_slug(self, slug: str) -> list[WPTermResponse]:
         headers = self._auth_header()

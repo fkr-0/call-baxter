@@ -39,22 +39,27 @@ actions:
       required_hashtag: "#blog"
 ```
 
-### Stage media-group fragments
+### Stage media-group fragments with the normal mirror rule
+
+Configure publication staging once on the plugin:
 
 ```yaml
-id: stage-telegram-media-group
-enabled: true
-match:
-  source: telegram
-  kind: telegram.message.new
-actions:
-  - kind: wordpress.mirror_telegram_message
-    args:
-      update: "{{ event.attrs.raw_update }}"
-      required_hashtag: "#blog"
+plugins:
+  - module: cb_wordpress_plugin.plugin
+    config:
       state_db_path: ./state/wp-publications.db
       media_group_wait_seconds: 45
+      publication_lease_seconds: 30
+      publication_wait_seconds: 2
+      orphan_media_cleanup_after_seconds: 86400
+      orphan_media_cleanup_limit: 50
 ```
+
+The same state database also protects normal one-message publications. Before creating a post, the plugin claims a short lease for the Telegram message or media-group key. Concurrent workers wait for the owner to complete. After a crash, the next worker searches WordPress by the deterministic idempotency slug and repairs the local mapping instead of creating another post.
+
+Successful media uploads are recorded before post creation continues. If a create attempt is interrupted, recovery keeps the media when the deterministic post exists and deletes the tracked upload when no post exists. The age threshold prevents cleanup from racing a slow but still-active operation.
+
+Then keep a single `telegram.message.new` mirror rule. The action detects `media_group_id` and stages grouped fragments automatically. Do not add a second broad new-message rule for media groups, because both rules would match the same update and execute the mirror action twice.
 
 ### Flush due media groups from a call-baxter scheduler
 
@@ -69,6 +74,10 @@ actions:
     args:
       state_db_path: ./state/wp-publications.db
 ```
+
+A dry-run flush reports due groups without deleting them. A later non-dry-run flush can still publish the staged bundle.
+
+The flush action also performs a bounded pass over old interrupted create attempts. For an operator-controlled pass, execute `wordpress.cleanup_orphan_media` with `dry_run: true` first, then repeat without dry-run after reviewing the candidate count.
 
 ## Responsibility split
 
@@ -96,7 +105,7 @@ That keeps the grouping reusable for non-WordPress sinks too.
 But in the current architecture, the WordPress plugin still owns a valid **publication-side** staging layer:
 
 - Telegram emits one event per update.
-- call-baxter rules route those events.
+- call-baxter rules route each new-message event through one mirror action.
 - WordPress plugin stages by `chat_id + media_group_id` when it needs the whole bundle before publication.
 
 That is a sane short-to-medium-term split because the staging is narrowly tied to publication timing rather than Telegram transport itself.

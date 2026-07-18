@@ -67,6 +67,9 @@ bash "${ROOT}/scripts/verify-repo-hygiene.sh"
 echo "== documented commands =="
 bash "${ROOT}/scripts/verify-docs-commands.sh"
 
+echo "== documentation site and PDF =="
+bash "${ROOT}/scripts/build-docs-pdf.sh"
+
 echo "== quality/architecture todo invariants =="
 bash "${ROOT}/scripts/verify-qual-arch-todos.sh"
 

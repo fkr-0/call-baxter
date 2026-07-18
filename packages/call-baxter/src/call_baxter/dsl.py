@@ -4,13 +4,17 @@ from __future__ import annotations
 import functools
 import inspect
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeGuard
 
 from .context import ContextFieldSpec, ContextSpec, PrimitiveType
 from .models import ActionDefinition, EventDefinition, IngressDefinition, PollerDefinition
 from .registry import Registry
 
 _VALID_TYPES: set[PrimitiveType] = {"string", "integer", "number", "boolean", "object", "array", "datetime"}
+
+
+def _is_primitive_type(value: str) -> TypeGuard[PrimitiveType]:
+    return value in _VALID_TYPES
 
 
 def _parse_fields(spec: dict[str, str]) -> ContextSpec:
@@ -24,12 +28,16 @@ def _parse_fields(spec: dict[str, str]) -> ContextSpec:
     for raw_key, type_str in spec.items():
         is_optional = raw_key.endswith("?")
         name = raw_key.removesuffix("?")
-        if type_str not in _VALID_TYPES:
+        if not _is_primitive_type(type_str):
             raise ValueError(
                 f"field {name!r}: unknown type {type_str!r}. "
                 f"Valid types: {', '.join(sorted(_VALID_TYPES))}"
             )
-        field = ContextFieldSpec(name=name, type=type_str, description=name.replace("_", " "))
+        field = ContextFieldSpec(
+            name=name,
+            type=type_str,
+            description=name.replace("_", " "),
+        )
         if is_optional:
             optional.append(field)
         else:

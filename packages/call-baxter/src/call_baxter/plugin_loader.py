@@ -22,17 +22,22 @@ def load_plugins(
         except (ModuleNotFoundError, ImportError) as exc:
             raise ImportError(f'failed to import plugin {plugin.module!r}: {exc}') from exc
         register = getattr(mod, 'register', None)
-        if callable(register):
-            params = inspect.signature(register).parameters
-            if len(params) >= 2:
-                register(registry, plugin.config)
-            else:
-                register(registry)
-            loaded.append(plugin.module)
+        if not callable(register):
+            raise ValueError(f'configured plugin {plugin.module!r} has no callable register()')
+        params = inspect.signature(register).parameters
+        if len(params) >= 2:
+            register(registry, plugin.config)
+        else:
+            register(registry)
+        loaded.append(plugin.module)
     if discover_entry_points:
         for group in entry_point_groups or ['call_baxter.plugins']:
             for ep in entry_points().select(group=group):
                 plugin = ep.load()
+                if not callable(plugin):
+                    raise ValueError(
+                        f'plugin entry point {group}:{ep.name} did not load a callable'
+                    )
                 plugin(registry)
                 loaded.append(f'{group}:{ep.name}')
     registry.loaded_plugins = loaded

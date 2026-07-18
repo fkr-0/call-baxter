@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from ..domain.models import UpdateDetail, UpdateSummary
 from ..store.db import Database
-from .parsing import parse_dt, parse_json_field
+from .parsing import parse_dt, parse_json_field, validate_limit
 
 
 class UpdateQueryService:
@@ -17,6 +17,7 @@ class UpdateQueryService:
         status: str | None = None,
         limit: int = 100,
     ) -> list[UpdateSummary]:
+        validate_limit(limit)
         sql = 'SELECT ref, update_id, update_type, status, chat_id, message_id, received_at FROM tg_updates'
         clauses: list[str] = []
         params: list[object] = []

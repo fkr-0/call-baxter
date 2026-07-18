@@ -33,6 +33,17 @@ def test_rule_dry_run_matches_sample_event(tmp_path: Path) -> None:
     assert payload['action_kinds'] == ['system.log']
 
 
+def test_rule_dry_run_matches_runtime_wildcard_semantics(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    rule = "id: wildcard\nmatch:\n  kind: telegram.*\nactions:\n  - kind: system.log\n"
+    event = {'source': 'telegram', 'kind': 'telegram.message.new', 'attrs': {}}
+
+    response = client.post('/v1/rules/dry-run', json={'source': rule, 'event': event})
+
+    assert response.status_code == 200
+    assert response.json()['matched'] is True
+
+
 def test_rule_editor_exposes_dry_run_controls(tmp_path: Path) -> None:
     response = _client(tmp_path).get('/ui/rules/new')
     assert response.status_code == 200

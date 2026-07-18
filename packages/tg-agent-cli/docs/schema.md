@@ -35,6 +35,9 @@ tg_actions
 tg_poll_schedules
   persisted poll cadence and filters
 
+tg_poll_schedule_claims
+  expiring owner tokens that serialize due schedule execution
+
 tg_poll_runs
   execution records for manual or scheduled polling
 
@@ -49,6 +52,10 @@ The `tg_` prefix on the execution tables is intentional. TGEX used the names
 `route_executions` and `handler_executions` for structurally different tables;
 keeping the projection tables prefixed allows both schemas to coexist in a
 single SQLite database during migration.
+
+Schema version 3 adds `tg_poll_schedule_claims`. Existing version-2 databases are upgraded in place without dropping schedules or history.
+
+The claim expiry is renewed by the active polling worker. Renewal and completion both require the same owner token and a lease that has not yet expired; a delayed worker cannot revive or finalize ownership after another process is eligible to recover the schedule.
 
 ## Browse-friendly queries this supports
 
@@ -92,6 +99,8 @@ ORDER BY created_at DESC;
 - one message can expose multiple normalized assets
 - media persistence policy can evolve independently of message browse behavior
 - downloads can be retried or backfilled without rewriting message rows
+
+All rows produced by one normalized update are committed in one transaction. Network media retrieval happens before that transaction; local file finalization and the corresponding media row participate in the rollback protocol. Readers therefore observe either the previous complete projection or the new complete projection, not an intermediate mix.
 
 Key columns:
 

@@ -359,9 +359,14 @@ def _require_auth(token: str):
     ) -> None:
         if not token:
             raise HTTPException(status_code=503, detail="Introspection token not configured")
-        if not authorization or not authorization.startswith("Bearer "):
+        if not authorization:
             raise HTTPException(status_code=401, detail="Missing bearer token")
-        provided = authorization[len("Bearer ") :].strip()
+        scheme, separator, credentials = authorization.partition(" ")
+        if not separator or scheme.casefold() != "bearer":
+            raise HTTPException(status_code=401, detail="Missing bearer token")
+        provided = credentials.strip()
+        if not provided:
+            raise HTTPException(status_code=401, detail="Missing bearer token")
         if not hmac.compare_digest(provided, token):
             raise HTTPException(status_code=403, detail="Invalid token")
 

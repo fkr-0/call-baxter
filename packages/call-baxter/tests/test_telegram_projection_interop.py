@@ -1,8 +1,10 @@
 from datetime import datetime, timezone
 from pathlib import Path
+import sys
+from types import ModuleType
 
 from call_baxter.config import RuntimeFileConfig
-from call_baxter.models import EventEnvelope
+from call_baxter.models import ActionInvocation, EventEnvelope
 from call_baxter.runtime import build_runtime
 
 
@@ -102,6 +104,89 @@ def test_telegram_poller_emits_events_from_plugin_api_factory(tmp_path: Path) ->
     assert result.emitted_refs
     events = runtime.list_events(kind='telegram.message.new')
     assert events[0]['attrs']['text'] == 'from-poller'
+
+
+def test_telegram_plugin_closes_temporary_api_clients(tmp_path: Path) -> None:
+    module = ModuleType('tests.tracking_telegram_api')
+    instances: list[object] = []
+
+    class TrackingApi:
+        def __init__(self) -> None:
+            self.close_count = 0
+            instances.append(self)
+
+        def close(self) -> None:
+            self.close_count += 1
+
+        def get_updates(self, **kwargs: object) -> list[dict[str, object]]:
+            return [
+                {
+                    'update_id': 8101,
+                    'message': {
+                        'message_id': 201,
+                        'date': 1710000000,
+                        'text': 'tracked poll',
+                        'chat': {'id': -1001, 'type': 'channel'},
+                    },
+                }
+            ]
+
+        def send_message(
+            self,
+            chat_id: int,
+            text: str,
+            reply_to_message_id: int | None = None,
+        ) -> dict[str, object]:
+            return {'message_id': 1, 'chat': {'id': chat_id}, 'text': text}
+
+    module.TrackingApi = TrackingApi  # type: ignore[attr-defined]
+    sys.modules[module.__name__] = module
+    rules_dir = tmp_path / 'rules.d'
+    rules_dir.mkdir()
+    projection_db = tmp_path / 'tg.db'
+    config_path = tmp_path / 'config.yml'
+    config_path.write_text(
+        '\n'.join(
+            [
+                'plugins:',
+                '  - module: call_baxter.plugins.telegram',
+                '    config:',
+                f'      api_factory: {module.__name__}:TrackingApi',
+                f'      projection_database_url: "{projection_db}"',
+                f'rules_dir: {rules_dir}',
+                'schedules: []',
+            ]
+        ),
+        encoding='utf-8',
+    )
+    runtime = build_runtime(
+        RuntimeFileConfig.load(config_path),
+        database_url=tmp_path / 'cb.db',
+    )
+
+    runtime.run_poller('telegram.updates')
+    runtime.run_ingress(
+        'telegram.update',
+        {
+            'update_id': 8102,
+            'message': {
+                'message_id': 202,
+                'date': 1710000001,
+                'text': 'tracked ingress',
+                'chat': {'id': -1001, 'type': 'channel'},
+            },
+        },
+    )
+    _, action_result = runtime.execute_action(
+        ActionInvocation(
+            kind='telegram.send_message',
+            args={'chat_id': -1001, 'text': 'tracked action'},
+        )
+    )
+
+    assert action_result.ok is True
+    assert len(instances) == 3
+    assert [getattr(instance, 'close_count') for instance in instances] == [1, 1, 1]
 
 
 def test_cancel_propagation_stops_additional_rule_chains(tmp_path: Path) -> None:

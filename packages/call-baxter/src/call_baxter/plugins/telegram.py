@@ -203,59 +203,85 @@ def _make_poller_handler(config: dict[str, Any]):
     def handler(poller_config: dict[str, Any]) -> list[EventEnvelope]:
         merged = {**config, **(poller_config or {})}
         api = _build_api(merged)
-        limit = int(merged.get('limit', 100))
-        timeout = int(merged.get('timeout', 0))
-        allowed_updates = merged.get('allowed_updates')
-        if isinstance(allowed_updates, str):
-            allowed_updates = [item.strip() for item in allowed_updates.split(',') if item.strip()]
-        offset = merged.get('offset')
-        projection_db = merged.get('projection_database_url') or merged.get('database_url') or merged.get('tg_database_url')
-        if offset is None and projection_db:
-            offset = _tg_bridge().projection_max_update_id(projection_db)
-            if offset is not None:
-                offset += 1
-        updates = api.get_updates(offset=offset, limit=limit, timeout=timeout, allowed_updates=allowed_updates)
-        items: list[EventEnvelope] = []
-        for update in updates:
-            items.extend(_project_and_build_events(update, merged, source=str(merged.get('event_source', 'telegram'))))
-        return items
+        try:
+            limit = int(merged.get('limit', 100))
+            timeout = int(merged.get('timeout', 0))
+            allowed_updates = merged.get('allowed_updates')
+            if isinstance(allowed_updates, str):
+                allowed_updates = [item.strip() for item in allowed_updates.split(',') if item.strip()]
+            offset = merged.get('offset')
+            projection_db = merged.get('projection_database_url') or merged.get('database_url') or merged.get('tg_database_url')
+            if offset is None and projection_db:
+                offset = _tg_bridge().projection_max_update_id(projection_db)
+                if offset is not None:
+                    offset += 1
+            updates = api.get_updates(offset=offset, limit=limit, timeout=timeout, allowed_updates=allowed_updates)
+            items: list[EventEnvelope] = []
+            for update in updates:
+                items.extend(
+                    _project_and_build_events(
+                        update,
+                        merged,
+                        source=str(merged.get('event_source', 'telegram')),
+                        api=api,
+                    )
+                )
+            return items
+        finally:
+            _close_api(api)
 
     return handler
 
 
-def _project_and_build_events(update: dict[str, Any], config: dict[str, Any], *, source: str) -> list[EventEnvelope]:
+def _project_and_build_events(
+    update: dict[str, Any],
+    config: dict[str, Any],
+    *,
+    source: str,
+    api: Any | None = None,
+) -> list[EventEnvelope]:
     bridge = _tg_bridge()
     projection_db = config.get('projection_database_url') or config.get('database_url') or config.get('tg_database_url')
     if projection_db:
-        api = None
+        projection_api = api
+        owns_api = False
+        if projection_api is None:
+            try:
+                if config.get('api_factory') or config.get('bot_token'):
+                    projection_api = _build_api(config)
+                    owns_api = True
+            except ValueError:
+                projection_api = None
         try:
-            if config.get('api_factory') or config.get('bot_token'):
-                api = _build_api(config)
-        except ValueError:
-            api = None
-        bridge.persist_update_to_projection(
-            projection_db,
-            update=update,
-            bot_ref=str(config.get('projection_bot_ref', 'bot:main')),
-            source=str(config.get('projection_source', source)),
-            bot_token=config.get('bot_token'),
-            api_base=str(config.get('api_base', 'https://api.telegram.org')),
-            media_storage_mode=str(config.get('projection_media_storage_mode', config.get('media_storage_mode', 'file'))),
-            media_base_dir=config.get('projection_media_base_dir', config.get('media_base_dir')),
-            api=api,
-        )
+            bridge.persist_update_to_projection(
+                projection_db,
+                update=update,
+                bot_ref=str(config.get('projection_bot_ref', 'bot:main')),
+                source=str(config.get('projection_source', source)),
+                bot_token=config.get('bot_token'),
+                api_base=str(config.get('api_base', 'https://api.telegram.org')),
+                media_storage_mode=str(config.get('projection_media_storage_mode', config.get('media_storage_mode', 'file'))),
+                media_base_dir=config.get('projection_media_base_dir', config.get('media_base_dir')),
+                api=projection_api,
+            )
+        finally:
+            if owns_api:
+                _close_api(projection_api)
     return [EventEnvelope.model_validate(item) for item in bridge.build_cb_events(update, source=source)]
 
 
 def _make_send_message_executor(config: dict[str, Any]):
     def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
         api = _build_api(config)
-        result = api.send_message(
-            int(action.args['chat_id']),
-            str(action.args['text']),
-            reply_to_message_id=int(action.args['reply_to_message_id']) if action.args.get('reply_to_message_id') is not None else None,
-        )
-        return ActionResult(ok=True, code='telegram.send_message', outputs={'payload': result})
+        try:
+            result = api.send_message(
+                int(action.args['chat_id']),
+                str(action.args['text']),
+                reply_to_message_id=int(action.args['reply_to_message_id']) if action.args.get('reply_to_message_id') is not None else None,
+            )
+            return ActionResult(ok=True, code='telegram.send_message', outputs={'payload': result})
+        finally:
+            _close_api(api)
 
     return executor
 
@@ -263,12 +289,15 @@ def _make_send_message_executor(config: dict[str, Any]):
 def _make_answer_callback_executor(config: dict[str, Any]):
     def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
         api = _build_api(config)
-        result = api.answer_callback_query(
-            str(action.args['callback_query_id']),
-            text=str(action.args['text']) if action.args.get('text') is not None else None,
-            show_alert=bool(action.args.get('show_alert', False)),
-        )
-        return ActionResult(ok=True, code='telegram.answer_callback_query', outputs={'payload': result})
+        try:
+            result = api.answer_callback_query(
+                str(action.args['callback_query_id']),
+                text=str(action.args['text']) if action.args.get('text') is not None else None,
+                show_alert=bool(action.args.get('show_alert', False)),
+            )
+            return ActionResult(ok=True, code='telegram.answer_callback_query', outputs={'payload': result})
+        finally:
+            _close_api(api)
 
     return executor
 
@@ -287,18 +316,21 @@ def _make_persist_update_executor(config: dict[str, Any]):
                 api = _build_api(args)
             except ValueError:
                 api = None
-        update_ref = bridge.persist_update_to_projection(
-            database_url,
-            update=update,
-            bot_ref=str(args.get('bot_ref', 'bot:main')),
-            source=str(args.get('source', 'call-baxter')),
-            bot_token=args.get('bot_token'),
-            api_base=str(args.get('api_base', 'https://api.telegram.org')),
-            media_storage_mode=str(args.get('media_storage_mode', 'file')),
-            media_base_dir=args.get('media_base_dir'),
-            api=api,
-        )
-        return ActionResult(ok=True, code='telegram.persist_update', outputs={'update_ref': update_ref, 'database_url': str(database_url)})
+        try:
+            update_ref = bridge.persist_update_to_projection(
+                database_url,
+                update=update,
+                bot_ref=str(args.get('bot_ref', 'bot:main')),
+                source=str(args.get('source', 'call-baxter')),
+                bot_token=args.get('bot_token'),
+                api_base=str(args.get('api_base', 'https://api.telegram.org')),
+                media_storage_mode=str(args.get('media_storage_mode', 'file')),
+                media_base_dir=args.get('media_base_dir'),
+                api=api,
+            )
+            return ActionResult(ok=True, code='telegram.persist_update', outputs={'update_ref': update_ref, 'database_url': str(database_url)})
+        finally:
+            _close_api(api)
 
     return executor
 
@@ -313,6 +345,12 @@ def _build_api(config: dict[str, Any]):
     client_module = importlib.import_module('tg_agent_cli.api.client')
     telegram_bot_api = client_module.TelegramBotApi
     return telegram_bot_api(str(bot_token), str(config.get('api_base', 'https://api.telegram.org')))
+
+
+def _close_api(api: Any | None) -> None:
+    close = getattr(api, 'close', None)
+    if callable(close):
+        close()
 
 
 def _load_symbol(path: str):

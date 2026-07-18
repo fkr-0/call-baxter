@@ -27,17 +27,26 @@ class Registry:
         self.loaded_plugins: list[str] = []
 
     def add_event_type(self, definition: EventDefinition) -> None:
+        self._require_unique(self.event_definitions, definition.kind, 'event kind')
         self.event_definitions[definition.kind] = definition
 
     def add_action_type(self, definition: ActionDefinition, executor: ActionExecutor | None = None) -> None:
+        self._require_unique(self.action_definitions, definition.kind, 'action kind')
         self.action_definitions[definition.kind] = definition
         if executor is not None:
             self.action_executors[definition.kind] = executor
 
     def add_ingress(self, definition: IngressDefinition, handler: IngressHandler) -> None:
+        self._require_unique(self.ingress_definitions, definition.name, 'ingress name')
         self.ingress_definitions[definition.name] = definition
         self.ingress_handlers[definition.name] = handler
 
     def add_poller(self, definition: PollerDefinition, handler: PollerHandler) -> None:
+        self._require_unique(self.poller_definitions, definition.name, 'poller name')
         self.poller_definitions[definition.name] = definition
         self.poller_handlers[definition.name] = handler
+
+    @staticmethod
+    def _require_unique(mapping: dict[str, Any], key: str, label: str) -> None:
+        if key in mapping:
+            raise ValueError(f'duplicate {label} registered: {key}')

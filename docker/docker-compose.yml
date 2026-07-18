@@ -42,6 +42,8 @@ services:
 
   caddy:
     image: caddy:2
+    profiles:
+      - webhook
     restart: unless-stopped
     depends_on:
       - call-baxter

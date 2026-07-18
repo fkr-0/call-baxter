@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from fastapi.testclient import TestClient
+import pytest
 
 from call_baxter.config import RuntimeFileConfig
 from call_baxter.daemon.app import create_app
@@ -60,8 +61,8 @@ def test_tg_10_reload_safety_rules_update_and_runtime_remains_usable(tmp_path):
     assert second['rules']['ids'] == ['second']
 
     rule_file.write_text('id: broken\nmatch: [', encoding='utf-8')
-    third = runtime.reload()
-    assert third['rules']['count'] == 0
+    with pytest.raises(ValueError, match='invalid rule set'):
+        runtime.reload()
 
     runtime.publish_event(
         EventEnvelope(
@@ -71,7 +72,7 @@ def test_tg_10_reload_safety_rules_update_and_runtime_remains_usable(tmp_path):
             attrs={'message': 'tick'},
         )
     )
-    assert runtime.health().rule_count == 0
+    assert runtime.health().rule_count == 1
 
 
 def test_tg_11_projection_compatibility_callback_and_media(tmp_path):

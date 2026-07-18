@@ -21,6 +21,7 @@ class FlakyTelegramGateway:
     def __init__(self, failures: int) -> None:
         self.failures = failures
         self.calls = 0
+        self.closed = False
 
     def get_file(self, file_id: str) -> dict[str, Any]:
         self.calls += 1
@@ -31,6 +32,9 @@ class FlakyTelegramGateway:
     def download_file_bytes(self, file_path: str) -> bytes:
         assert file_path == "files/photo-big.jpg"
         return b"jpeg-bytes"
+
+    def close(self) -> None:
+        self.closed = True
 
 
 def _photo_action(message_id: int, text: str = "Gallery") -> ActionInvocation:
@@ -96,6 +100,7 @@ def test_mirror_retries_media_and_can_keep_first_image_in_gallery() -> None:
 
     assert result.ok is True
     assert gateway.calls == 2
+    assert gateway.closed is True
     assert "featured_media" not in post_payloads[0]
     assert "https://wp.local/uploads/photo-big.jpg" in post_payloads[0]["content"]
 

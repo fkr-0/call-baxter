@@ -6,7 +6,7 @@ from ..api.client import TelegramBotApi
 from ..domain.models import ActionDetail, ActionResult, ActionSummary
 from ..refs import parse_ref
 from ..store.db import Database
-from .parsing import parse_dt, parse_json_field
+from .parsing import parse_dt, parse_json_field, validate_limit
 
 
 class ActionQueryService:
@@ -14,6 +14,7 @@ class ActionQueryService:
         self.db = db
 
     def list_actions(self, *, subject_ref: str | None = None, action_kind: str | None = None, limit: int = 100) -> list[ActionSummary]:
+        validate_limit(limit)
         sql = 'SELECT ref, action_kind, ok, subject_ref, created_at, finished_at, error FROM tg_actions'
         clauses: list[str] = []
         params: list[object] = []

@@ -1,46 +1,120 @@
-site_name: call-baxter
+site_name: Call Baxter
 site_description: Monorepo documentation for the call-baxter runtime, Telegram tooling, and WordPress bridge.
+site_author: Call Baxter contributors
 site_url: https://fkr-0.github.io/call-baxter/
 repo_url: https://github.com/fkr-0/call-baxter
 repo_name: fkr-0/call-baxter
+copyright: Copyright &copy; Call Baxter contributors
 docs_dir: docs
 site_dir: site
+use_directory_urls: true
+
+watch:
+  - docker
+  - packages/call-baxter
+  - packages/tg-agent-cli
+  - packages/wordpress-plugin
 
 theme:
   name: material
+  language: en
+  font: false
+  icon:
+    repo: fontawesome/brands/github
   features:
     - navigation.instant
+    - navigation.instant.progress
+    - navigation.tracking
     - navigation.sections
     - navigation.top
+    - navigation.footer
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - search.share
     - content.code.copy
+    - content.code.select
+    - content.code.annotate
   palette:
-    - scheme: default
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
       primary: teal
       accent: lime
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: lime
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+plugins:
+  - search:
+      lang: en
+  - to-pdf:
+      enabled_if_env: ENABLE_PDF_EXPORT
+      output_path: assets/call-baxter-documentation.pdf
+      author: Call Baxter contributors
+      cover_title: Call Baxter
+      cover_subtitle: Runtime, Telegram tooling, and WordPress bridge
+      toc_title: Contents
+      toc_level: 3
+      ordered_chapter_level: 2
+      custom_template_path: tools/docs/pdf
 
 markdown_extensions:
+  - abbr
   - admonition
   - attr_list
   - def_list
   - footnotes
   - md_in_html
+  - pymdownx.details
   - toc:
       permalink: true
   - pymdownx.highlight:
       anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
   - pymdownx.inlinehilite
-  - pymdownx.snippets
+  - pymdownx.keys
+  - pymdownx.mark
+  - pymdownx.smartsymbols
+  - pymdownx.snippets:
+      base_path:
+        - .
+      check_paths: true
   - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
   - tables
 
 validation:
   nav:
-    omitted_files: ignore
+    omitted_files: warn
+    not_found: warn
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: relative_to_docs
+    unrecognized_links: warn
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/fkr-0/call-baxter
+      name: Call Baxter on GitHub
 
 nav:
   - Home: index.md
   - Deploy:
       - Overview: deploy/overview.md
+      - Telegram to WordPress with Docker: deploy/docker-telegram-wordpress.md
   - call-baxter:
       - Overview: call-baxter/overview.md
       - Architecture: call-baxter/architecture.md
@@ -64,3 +138,5 @@ nav:
       - Architecture: cb-wordpress-plugin/architecture.md
       - call-baxter Integration: cb-wordpress-plugin/call-baxter-integration.md
       - E2E Tutorial: cb-wordpress-plugin/e2e-telegram-webhook-to-wordpress.md
+  - Contributing:
+      - Building documentation: building-documentation.md

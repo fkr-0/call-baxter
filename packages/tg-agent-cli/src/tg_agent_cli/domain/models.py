@@ -160,11 +160,11 @@ class ActionResult(BaseModel):
 
 
 class PollScheduleRecord(BaseModel):
-    name: str
+    name: str = Field(min_length=1)
     enabled: bool = True
-    interval_seconds: int
-    timeout_seconds: int = 20
-    limit: int = 100
+    interval_seconds: int = Field(gt=0)
+    timeout_seconds: int = Field(default=20, ge=0)
+    limit: int = Field(default=100, ge=1, le=100)
     allowed_updates: list[str] = Field(default_factory=list)
     hook_names: list[str] = Field(default_factory=list)
     source: str = 'poll'

@@ -64,9 +64,12 @@ class RuntimeApp:
         self.schedules = schedules if schedules is not None else ScheduleManager(config=config, db=db, events=self.events)
 
     def reload(self) -> dict[str, Any]:
-        result = self.state.reload()
-        self.sync_schedules()
-        return result
+        prepared = self.state.prepare_reload()
+        self.schedules.sync_config(prepared.config)
+        self.state.commit_reload(prepared)
+        self.config = prepared.config
+        self.schedules.config = prepared.config
+        return prepared.result
 
     def health(self) -> HealthStatus:
         registry, rules = self.state.snapshot()
@@ -133,7 +136,7 @@ def build_runtime(config: RuntimeFileConfig, database_url: str | Path, mode: str
         discover_entry_points=config.discover_entry_points,
         entry_point_groups=config.entry_point_groups,
     )
-    rules, _ = load_rules(Path(config.rules_dir))
+    rules, _ = load_rules(Path(config.rules_dir), strict=True)
     runtime = RuntimeApp(config=config, db=db, registry=registry, rules=rules, mode=mode)
     runtime.sync_schedules()
     return runtime

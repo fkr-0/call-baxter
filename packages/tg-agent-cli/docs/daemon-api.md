@@ -77,4 +77,8 @@ Notes:
 
 - `POST /poll/schedules` is purely local DB state and does not require a live token.
 - `POST /poll/once` and `POST /poll/schedules/run-due` require `bot_token`.
+- `GET /status?live=true` also requires `bot_token`; it does not silently fall back to offline status.
+- Poll intervals must be positive, timeout must be non-negative, and Telegram limits must be between 1 and 100.
+- Browse endpoint `limit` values must be between 1 and 1000.
+- When `CALL_BAXTER_INGRESS_TOKEN` is configured, bearer authentication is required on every `/v1/*` endpoint and the authentication scheme is parsed case-insensitively.
 - `GET /healthz` returns a simple daemon health probe.

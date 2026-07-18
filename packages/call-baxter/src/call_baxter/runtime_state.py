@@ -12,6 +12,14 @@ from .registry import Registry
 from .rules import load_rules
 
 
+@dataclass(frozen=True)
+class PreparedRuntimeState:
+    config: RuntimeFileConfig
+    registry: Registry
+    rule_specs: list[RuleSpec]
+    result: dict[str, Any]
+
+
 @dataclass
 class RuntimeState:
     config: RuntimeFileConfig
@@ -19,19 +27,43 @@ class RuntimeState:
     rule_specs: list[RuleSpec]
     _lock: RLock = field(default_factory=RLock, init=False, repr=False)
 
-    def reload(self) -> dict[str, Any]:
+    def prepare_reload(self) -> PreparedRuntimeState:
+        """Load and validate replacement runtime state without publishing it."""
+        new_config = (
+            RuntimeFileConfig.load(self.config.config_path)
+            if self.config.config_path is not None
+            else self.config
+        )
         new_registry = Registry()
         load_plugins(
             new_registry,
-            self.config.normalized_plugins(),
-            discover_entry_points=self.config.discover_entry_points,
-            entry_point_groups=self.config.entry_point_groups,
+            new_config.normalized_plugins(),
+            discover_entry_points=new_config.discover_entry_points,
+            entry_point_groups=new_config.entry_point_groups,
         )
-        new_rules, result = load_rules(Path(self.config.rules_dir))
+        new_rules, result = load_rules(Path(new_config.rules_dir), strict=True)
+        return PreparedRuntimeState(
+            config=new_config,
+            registry=new_registry,
+            rule_specs=new_rules,
+            result={
+                'config_path': new_config.config_path,
+                'plugins': new_registry.loaded_plugins,
+                'rules': result.model_dump(),
+            },
+        )
+
+    def commit_reload(self, prepared: PreparedRuntimeState) -> None:
+        """Atomically publish a fully prepared runtime state."""
         with self._lock:
-            self.registry = new_registry
-            self.rule_specs = new_rules
-        return {'plugins': new_registry.loaded_plugins, 'rules': result.model_dump()}
+            self.config = prepared.config
+            self.registry = prepared.registry
+            self.rule_specs = prepared.rule_specs
+
+    def reload(self) -> dict[str, Any]:
+        prepared = self.prepare_reload()
+        self.commit_reload(prepared)
+        return prepared.result
 
     def snapshot(self) -> tuple[Registry, list[RuleSpec]]:
         with self._lock:

@@ -12,19 +12,20 @@ from .models import ScheduleSpec
 
 
 class PluginSpec(BaseModel):
-    module: str
+    module: str = Field(min_length=1)
     config: dict[str, Any] = Field(default_factory=dict)
     depends_on: list[str] = Field(default_factory=list)
 
 
 class RetentionSpec(BaseModel):
     enabled: bool = False
-    events_days: int | None = None
-    actions_days: int | None = None
-    cleanup_interval_seconds: int = 86_400
+    events_days: int | None = Field(default=None, ge=0)
+    actions_days: int | None = Field(default=None, ge=0)
+    cleanup_interval_seconds: int = Field(default=86_400, gt=0)
 
 
 class RuntimeFileConfig(BaseModel):
+    config_path: str | None = Field(default=None, exclude=True, repr=False)
     plugins: list[str | PluginSpec] = Field(default_factory=list)
     plugin_config: dict[str, dict[str, Any]] = Field(default_factory=dict)
     rules_dir: str = 'rules.d'
@@ -42,7 +43,12 @@ class RuntimeFileConfig(BaseModel):
         rules_dir = Path(cfg.rules_dir)
         if not rules_dir.is_absolute():
             rules_dir = (path.parent / rules_dir).resolve()
-        return cfg.model_copy(update={'rules_dir': str(rules_dir)})
+        return cfg.model_copy(
+            update={
+                'config_path': str(path.resolve()),
+                'rules_dir': str(rules_dir),
+            }
+        )
 
     def normalized_plugins(self) -> list[PluginSpec]:
         specs: list[PluginSpec] = []
@@ -66,7 +72,10 @@ def _expand_env(value: Any) -> Any:
         def repl(match: re.Match[str]) -> str:
             name = match.group(1)
             default = match.group(2)
-            return os.environ.get(name, default or '')
+            configured = os.environ.get(name)
+            if default is not None and not configured:
+                return default
+            return configured or ''
 
         return _ENV_PATTERN.sub(repl, value)
     return value

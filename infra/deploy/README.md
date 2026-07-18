@@ -1,9 +1,43 @@
-# Deployment layout
+# Minimal Call Baxter deployment layout
 
-- `Dockerfile` builds one container image containing `call-baxter` and `tg-agent-cli`.
-- `docker-compose.yml` runs:
-  - `call-baxter` bound to `./run/cb.sock`
-  - `caddy` as the public HTTPS reverse proxy
-- `deploy/Caddyfile` exposes Telegram webhook traffic to the internal Unix socket.
-- `deploy/call-baxter.yml` configures the runtime, Telegram plugin, projection DB path, and poll schedule.
-- `.env` supplies deployment-specific values such as the Telegram bot token and webhook secret.
+This directory supports the small runtime-only Compose stack in `infra/`.
+
+It contains:
+
+- `Dockerfile`: installs `call-baxter` and `tg-agent-cli`;
+- `docker-compose.yml`: runs Call Baxter and Caddy;
+- `deploy/Caddyfile`: exposes a narrow Telegram webhook path to the internal Unix socket;
+- `deploy/call-baxter.yml`: configures the Telegram plugin, projection database, and optional polling schedule;
+- `.env`: supplies the bot token, public domain, webhook secret, and polling settings.
+
+## Scope boundary
+
+This stack does **not** install `cb-wordpress-plugin` and does **not** run WordPress or MariaDB.
+
+Use it when:
+
+- Call Baxter has no WordPress sink;
+- WordPress runs elsewhere and you will install/configure the plugin separately;
+- you only need Telegram ingestion, projection storage, rules, and Caddy webhook ingress.
+
+For the complete bundled Telegram-to-WordPress example, use:
+
+```text
+docker/TELEGRAM_WORDPRESS_TUTORIAL.md
+```
+
+## Start the minimal stack
+
+From the repository root:
+
+```bash
+cd infra
+cp .env.example .env
+# Edit .env before starting.
+mkdir -p run data caddy_data caddy_config
+sudo chown -R 10001:10001 run data caddy_data caddy_config
+docker compose config --quiet
+docker compose up -d --build
+```
+
+The runtime binds to `./run/cb.sock`; Caddy is the only service publishing ports `80` and `443`.

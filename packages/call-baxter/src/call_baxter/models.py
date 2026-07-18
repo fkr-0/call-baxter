@@ -72,9 +72,9 @@ class RuleSpec(BaseModel):
 
 
 class ScheduleSpec(BaseModel):
-    name: str
-    poller: str
-    interval_seconds: int
+    name: str = Field(min_length=1)
+    poller: str = Field(min_length=1)
+    interval_seconds: int = Field(gt=0)
     enabled: bool = True
     config: dict[str, Any] = Field(default_factory=dict)
 

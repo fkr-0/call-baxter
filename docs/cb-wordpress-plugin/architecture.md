@@ -1,1 +1,1 @@
---8<-- "../../packages/wordpress-plugin/docs/architecture.md"
+--8<-- "packages/wordpress-plugin/docs/architecture.md"

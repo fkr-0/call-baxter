@@ -4,6 +4,62 @@ All notable changes to the coordinated Call Baxter release are documented in thi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the three Python packages use the same release version.
 
+## [Unreleased]
+
+## [0.6.1] - 2026-07-18
+
+### Added
+
+- Added renewable execution-lease heartbeats for Call Baxter schedules and native Telegram polling schedules, including explicit lease-loss reporting.
+- Added a WordPress publication-media ledger and `wordpress.cleanup_orphan_media` reconciliation action for interrupted create attempts.
+- Added two-phase Telegram media preparation with atomic projection commits and rollback cleanup for local files.
+
+### Documentation
+
+- Added a hands-on Docker Compose tutorial for a real Telegram-to-WordPress deployment, starting with long polling and progressing to a verified HTTPS webhook cutover.
+- Added concrete WordPress setup, application-password, REST verification, persistence inspection, media-group, backup, upgrade, and troubleshooting procedures.
+- Clarified that `infra/` is the minimal runtime/Caddy stack while `docker/` is the complete WordPress example.
+- Modernized the Material for MkDocs configuration with explicit search, light/dark palettes, improved navigation, stricter link validation, local-font privacy, and expanded Markdown extension support.
+- Added a pinned `uv` documentation environment and reproducible HTML, local-preview, and combined A4 PDF build commands.
+- Added CI and Pages publication of `call-baxter-documentation.pdf` as both a workflow artifact and a site asset.
+
+### Fixed
+
+- Enabled the Telegram polling schedule in the complete Docker example so the documented no-domain first-run path actually receives updates.
+- Removed the duplicate media-group staging rule; the normal mirror action already stages messages carrying `media_group_id`.
+- Made Caddy an explicit `webhook` Compose profile so polling mode does not require placeholder public-domain configuration.
+- Finalized failed runtime actions as errors and preserved `on_error` execution instead of leaving executor crashes permanently marked as running.
+- Prevented malformed Telegram updates and failing poll hooks from pinning the polling offset and starving later updates; failed updates are now quarantined with diagnostics.
+- Extended Telegram HTTP timeouts beyond configured long-poll durations, hardened downloaded media filenames against path traversal, and enabled WAL, busy timeouts, foreign-key enforcement, and rollback in the projection database.
+- Improved WordPress REST fallback for installations where pretty `/wp-json` routes return HTML 404/405 responses, accepted structured `+json` media types, and closed temporary Telegram HTTP clients after media mirroring.
+- Accepted HTTP bearer authentication schemes case-insensitively as required by standard authorization parsing.
+- Made Telegram-to-WordPress publication crash-recoverable with deterministic idempotency slugs, database leases, remote-post reconciliation, atomic mapping completion, and concurrent-delivery suppression.
+- Kept staged media groups after dry-run flushes and shortened publication-state transactions so remote WordPress requests no longer hold SQLite transactions open.
+- Made daemon reload reread and validate the configuration file, reject malformed or duplicate rule sets without replacing active state, atomically reconcile schedules, and disable schedules removed from configuration.
+- Added cross-process schedule execution leases so background ticks, manual `run-due` calls, and multiple daemon replicas cannot execute the same due poller concurrently.
+- Made ingress and poller publication failures propagate instead of being returned as successful `error:` references, aligned rule dry-run wildcard matching with runtime matching, and made `parallel` plus `stop_on_error` honor stop semantics.
+- Assigned event, action, and Telegram poll-run references in the same transaction as their inserts, removing crash windows that could leave permanent `pending` audit rows.
+- Rejected duplicate plugin contracts and configured plugin modules without a callable `register()` instead of silently overwriting or ignoring runtime capabilities.
+- Protected the read-only daemon console with the configured admin API key, made TGEX and Telegram daemon bearer parsing case-insensitive, and required a bot token when live status is explicitly requested.
+- Preserved exact `None` values in action templates, applied shell-compatible `${VAR:-default}` expansion for empty variables, and rejected empty or non-positive runtime configuration identifiers and intervals.
+- Added an independent database lease for the `tg-agent-cli` polling scheduler, strict polling hook and bounds validation, stale-lease recovery, and schedule-update rescheduling.
+- Reused and closed daemon-lifetime Telegram HTTP clients, closed temporary Telegram plugin clients after polling/actions/projection, and bounded all browse-query limits at the HTTP and service layers.
+- Propagated parallel action contract failures instead of silently dropping them while reporting the event as successful.
+- Prevented delayed original Telegram messages from overwriting newer edited projection rows, entities, or media.
+- Serialized WordPress post edits, tracked Telegram source versions, and skipped stale sequential or concurrent edits so older updates cannot roll back newer published content.
+- Released WordPress publication leases when remote recovery lookup itself fails, allowing immediate retry instead of waiting for lease expiry.
+- Serialized WordPress state-schema initialization and retried WAL activation across processes, preventing concurrent first-use actions from failing with `database is locked`.
+- Renewed long-running schedule leases in the background so work cannot be reclaimed merely because it exceeds the initial lease duration.
+- Reconciled tracked WordPress uploads after interrupted post creation, retaining media when the deterministic post exists and deleting proven-unattached media before retry.
+- Made Telegram message, entity, callback, reaction, and media projection writes atomically visible after remote media preparation, with deterministic file paths and obsolete-file cleanup.
+- Serialized and retried WAL setup for all SQLite stores while removing journal-mode changes from ordinary connections.
+- Fenced schedule completion on both owner identity and an unexpired lease, and prevented lease-losing workers from changing shared scheduler backoff state.
+- Scheduled the next native Telegram poll relative to actual completion time, preventing long polls from creating immediate catch-up loops.
+- Added renewable WordPress publication heartbeats, expiry-aware remote-effect recording, owner-fenced mapping completion, and a non-stealable `remote_created` recovery state.
+- Excluded live WordPress publications from orphan cleanup and required cleanup workers to claim and renew publication ownership before querying or deleting remote media.
+- Made Telegram rollback cleanup reference- and inode-aware so one worker cannot delete a deterministic media file committed or replaced by another worker.
+- Made local media housekeeping conservative and best-effort when database reference checks or filesystem cleanup fail after a successful projection commit.
+
 ## [0.6.0] - 2026-07-18
 
 ### Added
@@ -39,3 +95,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - TGEX compatibility mode currently supports SQLite persistence URLs and paths; non-SQLite legacy databases require a dedicated migration.
 
 [0.6.0]: https://github.com/fkr-0/call-baxter/releases/tag/v0.6.0
+
+[0.6.1]: https://github.com/fkr-0/call-baxter/releases/tag/v0.6.1

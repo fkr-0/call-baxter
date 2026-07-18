@@ -10,6 +10,12 @@ T = TypeVar('T')
 _MISSING = object()
 
 
+def validate_limit(limit: int, *, maximum: int = 1000) -> int:
+    if not 1 <= limit <= maximum:
+        raise ValueError(f'limit must be between 1 and {maximum}')
+    return limit
+
+
 def parse_dt(value: str | None) -> datetime | None:
     if not value:
         return None

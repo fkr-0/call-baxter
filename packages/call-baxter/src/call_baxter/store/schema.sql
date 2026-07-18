@@ -42,6 +42,16 @@ CREATE TABLE IF NOT EXISTS schedules (
 );
 CREATE INDEX IF NOT EXISTS ix_schedules_enabled ON schedules(enabled);
 
+CREATE TABLE IF NOT EXISTS schedule_claims (
+  schedule_name TEXT PRIMARY KEY,
+  owner_token TEXT NOT NULL,
+  lease_expires_at TEXT NOT NULL,
+  claimed_at TEXT NOT NULL,
+  FOREIGN KEY (schedule_name) REFERENCES schedules(name) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS ix_schedule_claims_lease_expires_at
+  ON schedule_claims(lease_expires_at);
+
 CREATE TABLE IF NOT EXISTS plugin_state (
   namespace TEXT NOT NULL,
   state_key TEXT NOT NULL,

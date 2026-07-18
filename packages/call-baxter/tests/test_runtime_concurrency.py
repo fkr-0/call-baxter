@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event, Thread
@@ -147,6 +148,57 @@ def test_parallel_rules_reuse_runtime_executor_across_publish_calls(tmp_path: Pa
     runtime.rules._executor = None
 
 
+def test_parallel_rule_with_stop_on_error_runs_sequentially_and_stops(tmp_path: Path) -> None:
+    calls: list[int] = []
+
+    def executor(action: ActionInvocation, runtime: RuntimeApp) -> ActionResult:
+        index = int(action.args['idx'])
+        calls.append(index)
+        return ActionResult(ok=index != 1, code='failed' if index == 1 else 'ok')
+
+    runtime = _parallel_runtime(tmp_path, executor)
+    _, rules = runtime.state.snapshot()
+    rules[0].stop_on_error = True
+    event = EventEnvelope(
+        source='test',
+        kind='test.event',
+        occurred_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+        attrs={},
+    )
+
+    runtime.publish_event(event)
+
+    assert calls == [1]
+    actions = runtime.list_actions()
+    assert len(actions) == 1
+    assert actions[0]['status'] == 'error'
+
+
+def test_parallel_rule_propagates_action_contract_errors(tmp_path: Path) -> None:
+    calls: list[int] = []
+
+    def executor(action: ActionInvocation, runtime: RuntimeApp) -> ActionResult:
+        calls.append(int(action.args['idx']))
+        return ActionResult(ok=True)
+
+    runtime = _parallel_runtime(tmp_path, executor)
+    _, rules = runtime.state.snapshot()
+    rules[0].actions[0] = ActionInvocation(kind='missing.action')
+    event = EventEnvelope(
+        source='test',
+        kind='test.event',
+        occurred_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+        attrs={},
+    )
+
+    with pytest.raises(KeyError, match='unknown action kind: missing.action'):
+        runtime.publish_event(event)
+
+    assert calls == [2]
+    assert len(runtime.list_events()) == 1
+    assert len(runtime.list_actions()) == 1
+
+
 def test_database_initialization_enables_wal_and_busy_timeout(tmp_path: Path) -> None:
     db = Database(tmp_path / 'state.db')
     db.init_schema()
@@ -154,6 +206,62 @@ def test_database_initialization_enables_wal_and_busy_timeout(tmp_path: Path) ->
     with db.connect() as conn:
         journal_mode = conn.execute('PRAGMA journal_mode').fetchone()[0]
         busy_timeout = conn.execute('PRAGMA busy_timeout').fetchone()[0]
+        foreign_keys = conn.execute('PRAGMA foreign_keys').fetchone()[0]
 
     assert journal_mode.lower() == 'wal'
     assert busy_timeout >= 5000
+    assert foreign_keys == 1
+
+
+def test_concurrent_database_initialization_is_safe(tmp_path: Path) -> None:
+    path = tmp_path / 'state.db'
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        databases = list(pool.map(lambda _: Database(path), range(16)))
+        list(pool.map(lambda database: database.init_schema(), databases))
+
+    assert databases[0].table_count('events') == 0
+    with databases[0].connect() as conn:
+        assert conn.execute('PRAGMA journal_mode').fetchone()[0].lower() == 'wal'
+
+
+def test_event_reference_assignment_rolls_back_atomically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = Database(tmp_path / 'state.db')
+    db.init_schema()
+
+    def fail_ref(row_id: int) -> str:
+        raise RuntimeError('reference generation failed')
+
+    monkeypatch.setattr('call_baxter.store.db.make_event_ref', fail_ref)
+
+    with pytest.raises(RuntimeError, match='reference generation failed'):
+        db.record_event(
+            source='test',
+            kind='test.event',
+            subject_ref=None,
+            occurred_at='2026-01-01T00:00:00+00:00',
+            attrs={},
+            raw_ref=None,
+            trace_id=None,
+        )
+
+    assert db.table_count('events') == 0
+
+
+def test_action_reference_assignment_rolls_back_atomically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = Database(tmp_path / 'state.db')
+    db.init_schema()
+
+    def fail_ref(row_id: int) -> str:
+        raise RuntimeError('reference generation failed')
+
+    monkeypatch.setattr('call_baxter.store.db.make_action_ref', fail_ref)
+
+    with pytest.raises(RuntimeError, match='reference generation failed'):
+        db.record_action('test.action', None, {})
+
+    assert db.table_count('actions') == 0

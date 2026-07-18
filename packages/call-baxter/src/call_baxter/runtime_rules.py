@@ -41,17 +41,24 @@ class RuleEngine:
             if not self.matches(rule, event):
                 continue
             matched_rule_ids.append(rule.id)
-            if rule.execution_mode == 'parallel' and len(rule.actions) > 1:
+            if (
+                rule.execution_mode == 'parallel'
+                and len(rule.actions) > 1
+                and not rule.stop_on_error
+            ):
                 pool = self.parallel_executor()
                 futures = [pool.submit(self.actions.run_chain, action, event, registry) for action in rule.actions]
+                first_error: Exception | None = None
                 for fut in futures:
                     try:
-                        refs, ok = fut.result()
-                    except Exception:
-                        refs, ok = [], False
+                        refs, _ = fut.result()
+                    except Exception as exc:
+                        refs = []
+                        if first_error is None:
+                            first_error = exc
                     action_refs.extend(refs)
-                    if not ok and rule.stop_on_error:
-                        break
+                if first_error is not None:
+                    raise first_error
             else:
                 for action in rule.actions:
                     refs, ok = self.actions.run_chain(action, event, registry)
