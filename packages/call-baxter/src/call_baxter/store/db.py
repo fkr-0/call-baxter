@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 from uuid import uuid4
@@ -12,7 +12,7 @@ from ..refs import make_action_ref, make_event_ref
 
 
 class Database:
-    CURRENT_SCHEMA_VERSION = 1
+    CURRENT_SCHEMA_VERSION = 2
 
     def __init__(self, database_url: str | Path):
         self.path = Path(database_url).expanduser().resolve()
@@ -189,7 +189,50 @@ class Database:
     def mark_schedule_run(self, name: str) -> None:
         self.execute('UPDATE schedules SET last_run_at = ?, updated_at = ? WHERE name = ?', (self.now(), self.now(), name))
 
-    _ALLOWED_TABLES = frozenset({'events', 'actions', 'schedules'})
+    def get_plugin_state(self, namespace: str, state_key: str, default: Any = None) -> Any:
+        row = self.query_one(
+            'SELECT value_json FROM plugin_state WHERE namespace = ? AND state_key = ?',
+            (namespace, state_key),
+        )
+        if row is None:
+            return default
+        return json.loads(row['value_json'])
+
+    def set_plugin_state(self, namespace: str, state_key: str, value: Any) -> None:
+        now = self.now()
+        self.execute(
+            '''
+            INSERT INTO plugin_state (namespace, state_key, value_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(namespace, state_key) DO UPDATE SET
+              value_json=excluded.value_json,
+              updated_at=excluded.updated_at
+            ''',
+            (namespace, state_key, json.dumps(value), now),
+        )
+
+    def prune_history(
+        self,
+        *,
+        now_iso: str,
+        event_retention_days: int | None,
+        action_retention_days: int | None,
+    ) -> dict[str, int]:
+        now = datetime.fromisoformat(now_iso)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        events_deleted = 0
+        actions_deleted = 0
+        with self.connect() as conn:
+            if event_retention_days is not None:
+                cutoff = (now - timedelta(days=event_retention_days)).isoformat()
+                events_deleted = conn.execute('DELETE FROM events WHERE received_at < ?', (cutoff,)).rowcount
+            if action_retention_days is not None:
+                cutoff = (now - timedelta(days=action_retention_days)).isoformat()
+                actions_deleted = conn.execute('DELETE FROM actions WHERE created_at < ?', (cutoff,)).rowcount
+        return {'events_deleted': int(events_deleted), 'actions_deleted': int(actions_deleted)}
+
+    _ALLOWED_TABLES = frozenset({'events', 'actions', 'schedules', 'plugin_state'})
 
     def table_count(self, table: str) -> int:
         if table not in self._ALLOWED_TABLES:

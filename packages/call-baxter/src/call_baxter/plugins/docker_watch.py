@@ -39,10 +39,11 @@ def docker_restart(action: ActionInvocation, _runtime) -> ActionResult:
 
 @plugin.poller("docker.containers",
                description="Poll Docker container states and emit up/down events on changes")
-def poll_containers(config: dict[str, Any]) -> list[EventEnvelope]:
+def poll_containers(config: dict[str, Any], runtime: Any | None = None) -> list[EventEnvelope]:
     import docker
     source = str(config.get("source", "docker"))
-    state: dict[str, bool] = config.setdefault("_state", {})
+    state_key = str(config.get("state_key", source))
+    state = _load_state(config, runtime, state_key)
     now = datetime.now(timezone.utc)
     events: list[EventEnvelope] = []
 
@@ -78,7 +79,26 @@ def poll_containers(config: dict[str, Any]) -> list[EventEnvelope]:
         if name not in current:
             del state[name]
 
+    _save_state(config, runtime, state_key, state)
     return events
+
+
+def _load_state(config: dict[str, Any], runtime: Any | None, state_key: str) -> dict[str, bool]:
+    db = getattr(runtime, 'db', None)
+    if db is not None:
+        value = db.get_plugin_state('docker.containers', state_key, {})
+        if isinstance(value, dict):
+            return {str(name): bool(running) for name, running in value.items()}
+        return {}
+    return config.setdefault("_state", {})
+
+
+def _save_state(config: dict[str, Any], runtime: Any | None, state_key: str, state: dict[str, bool]) -> None:
+    db = getattr(runtime, 'db', None)
+    if db is not None:
+        db.set_plugin_state('docker.containers', state_key, state)
+    else:
+        config["_state"] = state
 
 
 def register(registry: Registry, config: dict[str, Any] | None = None) -> None:

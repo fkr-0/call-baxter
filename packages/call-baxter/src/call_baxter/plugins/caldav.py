@@ -28,7 +28,7 @@ def _(): pass  # noqa: F811
 
 @plugin.poller("caldav.agenda",
                description="Poll CalDAV for upcoming and soon-starting events")
-def poll_agenda(config: dict[str, Any]) -> list[EventEnvelope]:
+def poll_agenda(config: dict[str, Any], runtime: Any | None = None) -> list[EventEnvelope]:
     caldav = importlib.import_module("caldav")
     url = str(config["url"])
     username = str(config["username"])
@@ -36,8 +36,9 @@ def poll_agenda(config: dict[str, Any]) -> list[EventEnvelope]:
     days_ahead = int(config.get("days_ahead", 14))
     soon_minutes = float(config.get("soon_minutes", 15.0))
     source = str(config.get("source", "caldav"))
-    seen: set[str] = config.setdefault("_seen", set())
-    starting_soon_seen: set[str] = config.setdefault("_soon_seen", set())
+    state_key = str(config.get("state_key", source))
+    seen = _load_seen(config, runtime, state_key, "seen", "_seen")
+    starting_soon_seen = _load_seen(config, runtime, state_key, "soon_seen", "_soon_seen")
     now = datetime.now(timezone.utc)
     look_ahead = now + timedelta(days=days_ahead)
     events: list[EventEnvelope] = []
@@ -84,6 +85,8 @@ def poll_agenda(config: dict[str, Any]) -> list[EventEnvelope]:
                             **({"calendar": cal_name} if cal_name else {}),
                         },
                     ))
+    _save_seen(config, runtime, state_key, "seen", "_seen", seen)
+    _save_seen(config, runtime, state_key, "soon_seen", "_soon_seen", starting_soon_seen)
     return events
 
 
@@ -142,6 +145,37 @@ def complete_todo(plugin_config: dict, action: ActionInvocation, _runtime) -> Ac
                 return ActionResult(ok=True, code="caldav.complete_todo", outputs={"uid": uid})
     return ActionResult(ok=False, code="caldav.complete_todo.not_found",
                         message=f"todo uid {args['uid']} not found")
+
+
+def _load_seen(
+    config: dict[str, Any],
+    runtime: Any | None,
+    state_key: str,
+    db_key: str,
+    fallback_key: str,
+) -> set[str]:
+    db = getattr(runtime, 'db', None)
+    if db is not None:
+        value = db.get_plugin_state('caldav.agenda', f'{state_key}:{db_key}', [])
+        if isinstance(value, list):
+            return {str(item) for item in value}
+        return set()
+    return config.setdefault(fallback_key, set())
+
+
+def _save_seen(
+    config: dict[str, Any],
+    runtime: Any | None,
+    state_key: str,
+    db_key: str,
+    fallback_key: str,
+    seen: set[str],
+) -> None:
+    db = getattr(runtime, 'db', None)
+    if db is not None:
+        db.set_plugin_state('caldav.agenda', f'{state_key}:{db_key}', sorted(seen))
+    else:
+        config[fallback_key] = seen
 
 
 def register(registry: Registry, config: dict[str, Any] | None = None) -> None:

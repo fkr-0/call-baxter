@@ -253,7 +253,7 @@ CREATE TABLE IF NOT EXISTS tg_poll_runs (
 CREATE INDEX IF NOT EXISTS ix_tg_poll_runs_schedule_name ON tg_poll_runs(schedule_name);
 CREATE INDEX IF NOT EXISTS ix_tg_poll_runs_started_at ON tg_poll_runs(started_at DESC);
 
-CREATE TABLE IF NOT EXISTS route_executions (
+CREATE TABLE IF NOT EXISTS tg_route_executions (
   id INTEGER PRIMARY KEY,
   tg_update_row_id INTEGER,
   subject_ref TEXT,
@@ -266,11 +266,11 @@ CREATE TABLE IF NOT EXISTS route_executions (
   raw_update TEXT NOT NULL,
   FOREIGN KEY (tg_update_row_id) REFERENCES tg_updates(id)
 );
-CREATE INDEX IF NOT EXISTS ix_route_executions_tg_update_row_id ON route_executions(tg_update_row_id);
-CREATE INDEX IF NOT EXISTS ix_route_executions_subject_ref ON route_executions(subject_ref);
-CREATE INDEX IF NOT EXISTS ix_route_executions_received_at ON route_executions(received_at DESC);
+CREATE INDEX IF NOT EXISTS ix_tg_route_executions_tg_update_row_id ON tg_route_executions(tg_update_row_id);
+CREATE INDEX IF NOT EXISTS ix_tg_route_executions_subject_ref ON tg_route_executions(subject_ref);
+CREATE INDEX IF NOT EXISTS ix_tg_route_executions_received_at ON tg_route_executions(received_at DESC);
 
-CREATE TABLE IF NOT EXISTS handler_executions (
+CREATE TABLE IF NOT EXISTS tg_handler_executions (
   id INTEGER PRIMARY KEY,
   route_execution_id INTEGER NOT NULL,
   route_name TEXT NOT NULL,
@@ -281,8 +281,19 @@ CREATE TABLE IF NOT EXISTS handler_executions (
   started_at TEXT NOT NULL,
   finished_at TEXT NOT NULL,
   duration_ms INTEGER,
-  FOREIGN KEY(route_execution_id) REFERENCES route_executions(id)
+  FOREIGN KEY(route_execution_id) REFERENCES tg_route_executions(id)
 );
-CREATE INDEX IF NOT EXISTS ix_handler_executions_route_execution_id ON handler_executions(route_execution_id);
-CREATE INDEX IF NOT EXISTS ix_handler_executions_handler_name ON handler_executions(handler_name);
-CREATE INDEX IF NOT EXISTS ix_handler_executions_ok ON handler_executions(ok);
+CREATE INDEX IF NOT EXISTS ix_tg_handler_executions_route_execution_id ON tg_handler_executions(route_execution_id);
+CREATE INDEX IF NOT EXISTS ix_tg_handler_executions_handler_name ON tg_handler_executions(handler_name);
+CREATE INDEX IF NOT EXISTS ix_tg_handler_executions_ok ON tg_handler_executions(ok);
+
+CREATE TABLE IF NOT EXISTS tg_legacy_imports (
+  source_kind TEXT NOT NULL,
+  source_id INTEGER NOT NULL,
+  target_kind TEXT NOT NULL,
+  target_id INTEGER,
+  imported_at TEXT NOT NULL,
+  PRIMARY KEY (source_kind, source_id)
+);
+CREATE INDEX IF NOT EXISTS ix_tg_legacy_imports_target
+  ON tg_legacy_imports(target_kind, target_id);

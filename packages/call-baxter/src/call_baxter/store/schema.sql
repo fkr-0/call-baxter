@@ -41,3 +41,11 @@ CREATE TABLE IF NOT EXISTS schedules (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_schedules_enabled ON schedules(enabled);
+
+CREATE TABLE IF NOT EXISTS plugin_state (
+  namespace TEXT NOT NULL,
+  state_key TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (namespace, state_key)
+);

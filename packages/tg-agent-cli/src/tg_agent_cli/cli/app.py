@@ -16,7 +16,7 @@ from pydantic_settings import (
 )
 
 from ..api.client import TelegramBotApi
-from ..config import AppSettings, APP_SETTINGS
+from ..config import APP_SETTINGS
 from ..ingest.normalize import MediaPolicy, ingest_update
 from ..renderers import render_auto
 from ..services.actions import ActionQueryService, ActionService
@@ -859,7 +859,7 @@ class TgCliSettings(BaseSettings):
         cli_enforce_required=True,
     )
 
-    database_url: str = Field(default_factory=lambda: AppSettings().database_url)
+    database_url: str = Field(default_factory=lambda: APP_SETTINGS.database_url)
     bot_token: str | None = Field(
         default_factory=lambda: APP_SETTINGS.bot_token, description="Telegram bot token"
     )

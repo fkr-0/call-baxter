@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import inspect
 from typing import Any
 
 from .models import EventEnvelope, IngressResult, PollerRunResult, PublishResult
@@ -36,9 +37,16 @@ class EventBus:
         if handler is None:
             raise KeyError(f'unknown poller: {name}')
         refs: list[str] = []
-        for event in handler(config or {}):
+        poller_config = config or {}
+        for event in _run_poller_handler(handler, poller_config, self.rules.actions.runtime_context):
             try:
                 refs.append(self.publish_event(event).event_ref)
             except Exception as exc:
                 refs.append(f'error:{exc}')
         return PollerRunResult(poller_name=name, emitted_refs=refs)
+
+
+def _run_poller_handler(handler: Any, config: dict[str, Any], runtime_context: Any) -> list[EventEnvelope]:
+    if len(inspect.signature(handler).parameters) >= 2:
+        return handler(config, runtime_context)
+    return handler(config)

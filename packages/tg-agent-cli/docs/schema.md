@@ -38,9 +38,17 @@ tg_poll_schedules
 tg_poll_runs
   execution records for manual or scheduled polling
 
-route_executions / handler_executions
+tg_route_executions / tg_handler_executions
   higher-level automation audit surface
+
+tg_legacy_imports
+  idempotency map for imported TGEX history
 ```
+
+The `tg_` prefix on the execution tables is intentional. TGEX used the names
+`route_executions` and `handler_executions` for structurally different tables;
+keeping the projection tables prefixed allows both schemas to coexist in a
+single SQLite database during migration.
 
 ## Browse-friendly queries this supports
 

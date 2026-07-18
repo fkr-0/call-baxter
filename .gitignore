@@ -30,6 +30,12 @@ wordpress.env
 baxter-review.yml
 todo.yml
 
+# Local nested legacy project used only as a migration reference
+/tgex/
+
+# Workspace bridge local checkpoints and session state
+/.ws-bridge/
+
 # Generated local example databases
 packages/call-baxter/examples/*.db
 

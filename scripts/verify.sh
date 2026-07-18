@@ -39,6 +39,9 @@ run_pkg_mypy call-baxter
 run_pkg_mypy tg-agent-cli
 run_pkg_mypy wordpress-plugin
 
+echo "== coordinated release version =="
+bash "${ROOT}/scripts/verify-release-version.sh"
+
 run_pkg_build call-baxter
 run_pkg_build tg-agent-cli
 run_pkg_build wordpress-plugin

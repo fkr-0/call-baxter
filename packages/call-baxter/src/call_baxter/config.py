@@ -14,6 +14,14 @@ from .models import ScheduleSpec
 class PluginSpec(BaseModel):
     module: str
     config: dict[str, Any] = Field(default_factory=dict)
+    depends_on: list[str] = Field(default_factory=list)
+
+
+class RetentionSpec(BaseModel):
+    enabled: bool = False
+    events_days: int | None = None
+    actions_days: int | None = None
+    cleanup_interval_seconds: int = 86_400
 
 
 class RuntimeFileConfig(BaseModel):
@@ -21,6 +29,7 @@ class RuntimeFileConfig(BaseModel):
     plugin_config: dict[str, dict[str, Any]] = Field(default_factory=dict)
     rules_dir: str = 'rules.d'
     schedules: list[ScheduleSpec] = Field(default_factory=list)
+    retention: RetentionSpec = Field(default_factory=RetentionSpec)
     discover_entry_points: bool = False
     entry_point_groups: list[str] = Field(default_factory=lambda: ['call_baxter.plugins'])
 
@@ -42,7 +51,7 @@ class RuntimeFileConfig(BaseModel):
                 specs.append(PluginSpec(module=item, config=self.plugin_config.get(item, {})))
             else:
                 merged = {**self.plugin_config.get(item.module, {}), **item.config}
-                specs.append(PluginSpec(module=item.module, config=merged))
+                specs.append(PluginSpec(module=item.module, config=merged, depends_on=list(item.depends_on)))
         return specs
 
 _ENV_PATTERN = re.compile(r'\$\{([^}:]+)(?::-([^}]*))?\}')

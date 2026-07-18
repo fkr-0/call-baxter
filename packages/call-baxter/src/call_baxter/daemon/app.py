@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager, suppress
 import hmac
+import logging
 from pathlib import Path
 from typing import Any
 import os
@@ -23,6 +26,9 @@ from ..ui import (
     render_rule_editor_page,
     render_rules_page,
 )
+
+
+_log = logging.getLogger(__name__)
 
 
 class RuleValidationPayload(BaseModel):
@@ -64,7 +70,7 @@ def _unwrap_ingress_body(body: dict[str, Any]) -> dict[str, Any]:
 def _read_bearer_token(authorization: str | None) -> str | None:
     if not authorization:
         return None
-    prefix = 'Bearer '
+    prefix = "Bearer "
     if not authorization.startswith(prefix):
         return None
     return authorization[len(prefix) :].strip()
@@ -75,13 +81,13 @@ def _require_ingress_auth(authorization: str | None, expected_token: str | None)
         return
     provided = _read_bearer_token(authorization)
     if provided is None:
-        raise HTTPException(status_code=401, detail='Missing bearer token')
+        raise HTTPException(status_code=401, detail="Missing bearer token")
     if not hmac.compare_digest(provided, expected_token):
-        raise HTTPException(status_code=403, detail='Invalid token')
+        raise HTTPException(status_code=403, detail="Invalid token")
 
 
 def _is_ingress_execution_path(path: str) -> bool:
-    return path.startswith('/v1/ingress/') or path.startswith('/v1/webhooks/')
+    return path.startswith("/v1/ingress/") or path.startswith("/v1/webhooks/")
 
 
 def _uvicorn_kwargs(*, host: str, port: int, uds: str | None) -> dict[str, Any]:
@@ -89,6 +95,31 @@ def _uvicorn_kwargs(*, host: str, port: int, uds: str | None) -> dict[str, Any]:
     if uds:
         return {"uds": uds}
     return {"host": host, "port": port}
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+async def _run_schedule_loop(
+    runtime: RuntimeApp,
+    *,
+    interval_seconds: float,
+    stop_event: asyncio.Event,
+) -> None:
+    """Run due schedules continuously without blocking the ASGI event loop."""
+    while not stop_event.is_set():
+        try:
+            await asyncio.to_thread(runtime.run_due_schedules)
+        except Exception:
+            _log.exception("Background schedule tick failed")
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
+        except TimeoutError:
+            continue
 
 
 def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
@@ -102,27 +133,61 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
         Configured FastAPI application
     """
     config = RuntimeFileConfig.load(config_file)
-    db_path = database_url or str(
-        (Path(config_file).parent / "call-baxter.db").resolve()
-    )
+    db_path = database_url or str((Path(config_file).parent / "call-baxter.db").resolve())
     runtime = build_runtime(config, db_path, mode="daemon")
-    ingress_token = os.getenv('CALL_BAXTER_INGRESS_TOKEN')
-    api_key = os.getenv('CALL_BAXTER_API_KEY')
+    ingress_token = os.getenv("CALL_BAXTER_INGRESS_TOKEN")
+    api_key = os.getenv("CALL_BAXTER_API_KEY")
+    scheduler_enabled = _env_bool("CALL_BAXTER_SCHEDULER_ENABLED", True)
+    scheduler_tick_seconds = max(
+        0.1,
+        float(os.getenv("CALL_BAXTER_SCHEDULER_TICK_SECONDS", "1.0")),
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        stop_event: asyncio.Event | None = None
+        task: asyncio.Task[None] | None = None
+        if scheduler_enabled and any(item.enabled for item in config.schedules):
+            stop_event = asyncio.Event()
+            task = asyncio.create_task(
+                _run_schedule_loop(
+                    runtime,
+                    interval_seconds=scheduler_tick_seconds,
+                    stop_event=stop_event,
+                ),
+                name="call-baxter-schedule-runner",
+            )
+            app.state.schedule_stop_event = stop_event
+            app.state.schedule_task = task
+        try:
+            yield
+        finally:
+            if stop_event is not None:
+                stop_event.set()
+            if task is not None:
+                try:
+                    await asyncio.wait_for(task, timeout=5.0)
+                except TimeoutError:
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
+
     app = FastAPI(
         title="Call Baxter Daemon",
-        version="0.2.0",  # kept in sync with pyproject.toml
+        version="0.6.0",  # kept in sync with pyproject.toml
         description="Event-driven runtime with plugin system and rule engine",
+        lifespan=lifespan,
     )
     app.state.runtime = runtime
 
-    @app.middleware('http')
+    @app.middleware("http")
     async def require_admin_api_key(request: Request, call_next):
         path = request.url.path
-        if path.startswith('/v1/') and not _is_ingress_execution_path(path):
+        if path.startswith("/v1/") and not _is_ingress_execution_path(path):
             try:
-                _require_ingress_auth(request.headers.get('Authorization'), api_key)
+                _require_ingress_auth(request.headers.get("Authorization"), api_key)
             except HTTPException as exc:
-                return JSONResponse(status_code=exc.status_code, content={'detail': exc.detail})
+                return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
         return await call_next(request)
 
     def rt() -> RuntimeApp:
@@ -165,9 +230,9 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     def get_ui_rule_detail(rule_id: str) -> str:
         """Render a read-only detail view for a single rule."""
         for rule in rt().list_rules():
-            if rule.get('id') == rule_id:
+            if rule.get("id") == rule_id:
                 return render_rule_detail_page(rule)
-        raise HTTPException(status_code=404, detail=f'unknown rule: {rule_id}')
+        raise HTTPException(status_code=404, detail=f"unknown rule: {rule_id}")
 
     # ============================================================================
     # Health and Status
@@ -184,7 +249,7 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
         try:
             return rt().reload()
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f'reload failed: {exc}') from exc
+            raise HTTPException(status_code=500, detail=f"reload failed: {exc}") from exc
 
     # ============================================================================
     # Plugins and Rules
@@ -278,7 +343,7 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     def post_ingress(
         name: str,
         body: dict[str, Any] = Body(...),
-        authorization: str | None = Header(default=None, alias='Authorization'),
+        authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> Any:
         """Run an ingress point with the provided payload."""
         try:
@@ -291,7 +356,7 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     def post_webhook(
         name: str,
         body: dict[str, Any] = Body(...),
-        authorization: str | None = Header(default=None, alias='Authorization'),
+        authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> Any:
         """Handle webhook calls - alias for ingress endpoint."""
         try:
@@ -367,9 +432,7 @@ class DaemonSettings(BaseSettings):
 
     config_file: str = Field(description="Path to configuration file")
     database_url: str | None = Field(default=None, description="Override database URL")
-    host: str = Field(
-        default="127.0.0.1", description="Host to bind the HTTP server to"
-    )
+    host: str = Field(default="127.0.0.1", description="Host to bind the HTTP server to")
     port: int = Field(default=8943, description="Port to bind the HTTP server to")
     uds: str | None = Field(
         default=None,
@@ -385,6 +448,4 @@ class DaemonSettings(BaseSettings):
 
 def main(argv: list[str] | None = None) -> None:
     """Main entry point for the Call Baxter daemon."""
-    if not argv:
-        argv = ["--help"]
     CliApp.run(DaemonSettings, cli_args=argv)

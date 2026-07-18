@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 
-from cb_wordpress_plugin.models import ActionInvocation
+from call_baxter.models import ActionInvocation
 from cb_wordpress_plugin.parser import render_body_html_from_payload
 from cb_wordpress_plugin.plugin import register
 

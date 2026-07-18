@@ -48,8 +48,8 @@ def test_table_count_allows_all_schema_tables(tmp_path: Path) -> None:
     db.init_schema()
 
     assert db.table_count('tg_message_reactions') == 0
-    assert db.table_count('route_executions') == 0
-    assert db.table_count('handler_executions') == 0
+    assert db.table_count('tg_route_executions') == 0
+    assert db.table_count('tg_handler_executions') == 0
 
 
 def test_telegram_bot_api_raises_type_error_for_wrong_result_shape() -> None:

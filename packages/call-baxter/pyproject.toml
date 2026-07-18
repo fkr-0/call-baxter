@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "call-baxter"
-version = "0.2.0"
+version = "0.6.0"
 description = "Generic callback runtime scaffold with daemon, CLI, YAML rules, plugin registry, and Telegram sketch"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -39,6 +39,8 @@ dev = [
 call-baxter = "call_baxter.cli.app:main"
 call-baxterd = "call_baxter.daemon.app:main"
 cb = "call_baxter.cli.app:main"
+telegras = "call_baxter.compat.tgex:main"
+telegras2 = "call_baxter.compat.tgex:main"
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

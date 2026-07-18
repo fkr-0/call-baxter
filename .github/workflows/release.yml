@@ -34,6 +34,15 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Validate coordinated release version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            ./scripts/verify-release-version.sh "${GITHUB_REF_NAME}"
+          else
+            ./scripts/verify-release-version.sh
+          fi
+
       - name: Build distribution artifacts
         working-directory: packages/${{ matrix.package }}
         run: uv build --sdist --wheel --out-dir ../../dist/${{ matrix.package }}
@@ -48,6 +57,7 @@ jobs:
   publish:
     name: Publish GitHub release
     needs: build
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write

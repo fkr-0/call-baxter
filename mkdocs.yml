@@ -50,6 +50,7 @@ nav:
       - Schema: call-baxter/schema.md
       - Telegram Plugin: call-baxter/telegram-plugin.md
       - TG Interop: call-baxter/tg-interop.md
+      - Replace TGEX: call-baxter/tgex-migration.md
       - Deployment: call-baxter/deployment.md
   - tg-agent-cli:
       - Overview: tg-agent-cli/overview.md

@@ -67,3 +67,7 @@ If `offset` is not given explicitly and a Telegram projection database is config
 ## Wildcards and propagation
 
 The runtime supports wildcard rule kinds such as `telegram.*` through shell-style matching, and an event can set `cancel_propagation: true` to stop matching after the first rule chain finishes.
+
+## Replacing a TGEX deployment
+
+For the compatibility launcher, legacy environment variables and routes, WordPress parity, cutover checklist, and rollback procedure, see [Replace TGEX with Call Baxter](tgex-migration.md).

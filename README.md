@@ -38,7 +38,7 @@ Run the canonical verification gate before changing or releasing the repository:
 ./scripts/verify.sh
 ```
 
-This root gate runs all package tests, ruff, mypy, package builds, Compose validation, Docker hardening checks, infra todo checks, repository hygiene checks, documentation command checks, quality/architecture todo checks, and coverage floors.
+This root gate runs all package tests, ruff, mypy, coordinated release-version validation, package builds, Compose validation, Docker hardening checks, infra todo checks, repository hygiene checks, documentation command checks, quality/architecture todo checks, and coverage floors.
 
 Focused infra todo verification is also available with:
 
@@ -60,6 +60,25 @@ cp .env.example .env
 docker compose up --build
 ```
 
+## TGEX replacement release
+
+Release `v0.6.0` ships `call-baxter`, `tg-agent-cli`, and `cb-wordpress-plugin` as one coordinated replacement for the former TGEX/`telegras2` application.
+
+The `call-baxter` package installs compatible `telegras` and `telegras2` launchers. Existing webhook and polling deployments can retain the legacy command names, environment aliases, webhook path, `/healthz`, and `/internal/introspection/*` clients while the process runs the Call Baxter runtime.
+
+Install all three release artifacts into the same environment, preserve the existing TGEX environment, and initialize compatibility state:
+
+```bash
+telegras2 db-init
+telegras2 doctor
+telegras2 migrate-history --dry-run
+telegras2 migrate-history
+telegras2 routes
+telegras2 start
+```
+
+The full compatibility matrix, cutover checklist, limitations, and rollback procedure are documented in `packages/call-baxter/docs/tgex-migration.md` and in the MkDocs page **call-baxter → Replace TGEX**.
+
 ## Documentation
 
 The repository includes a root `mkdocs.yml` configured for Material for MkDocs. The site is built from `docs/` wrapper pages that include the package-local markdown, so the package docs remain the canonical source.
@@ -75,6 +94,24 @@ uvx --with mkdocs-material mkdocs serve
 - `.github/workflows/ci.yml` runs package tests, linting, type checks, package builds, docs build, and the existing full `scripts/verify.sh` gate.
 - `.github/workflows/docs.yml` deploys the MkDocs site to GitHub Pages from `main` or `master`.
 - `.github/workflows/release.yml` builds wheel and sdist artifacts for all Python packages on tags matching `v*` and attaches them to a GitHub release.
+
+## Operator access and zrok command allowlist
+
+Set `CALL_BAXTER_API_KEY` for non-ingress `/v1/*` operator routes such as reload, action execution, event publishing, poller runs, and query endpoints.
+
+Set `CALL_BAXTER_INGRESS_TOKEN` separately for webhook/ingress execution routes so webhook callers do not gain operator privileges.
+
+The `zrok.run` action is constrained by `allowed_subcommands` in the `call_baxter.plugins.zrok` plugin config. The default allowlist is `share`, `status`, and `version`; add more commands only when an operator rule genuinely needs them.
+
+```yaml
+plugins:
+  - module: call_baxter.plugins.zrok
+    config:
+      allowed_subcommands:
+        - share
+        - status
+        - version
+```
 
 ## Docker deployment
 

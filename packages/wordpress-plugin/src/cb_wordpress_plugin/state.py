@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import json
 import sqlite3
 from pathlib import Path
+from threading import local
 import time
 from typing import Any, Iterator
 
@@ -14,6 +15,7 @@ class PublicationStateStore:
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._connection_state = local()
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
@@ -21,15 +23,48 @@ class PublicationStateStore:
         conn.row_factory = sqlite3.Row
         return conn
 
+    def _active_connection(self) -> sqlite3.Connection | None:
+        value = getattr(self._connection_state, 'connection', None)
+        return value if isinstance(value, sqlite3.Connection) else None
+
+    def _set_active_connection(self, connection: sqlite3.Connection | None) -> None:
+        self._connection_state.connection = connection
+
+    def _connection_depth(self) -> int:
+        value = getattr(self._connection_state, 'depth', 0)
+        return int(value) if isinstance(value, int) else 0
+
+    def _set_connection_depth(self, depth: int) -> None:
+        self._connection_state.depth = depth
+
     @contextmanager
-    def _connection(self) -> Iterator[sqlite3.Connection]:
-        """Yield a transactional connection that is always closed after use."""
+    def connection(self) -> Iterator[sqlite3.Connection]:
+        """Yield a reusable transactional connection for batch store work."""
+        active_connection = self._active_connection()
+        if active_connection is not None:
+            self._set_connection_depth(self._connection_depth() + 1)
+            try:
+                yield active_connection
+            finally:
+                self._set_connection_depth(self._connection_depth() - 1)
+            return
+
         conn = self._connect()
+        self._set_active_connection(conn)
+        self._set_connection_depth(1)
         try:
             with conn:
                 yield conn
         finally:
+            self._set_connection_depth(0)
+            self._set_active_connection(None)
             conn.close()
+
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        """Yield a transactional connection, reusing an outer connection when present."""
+        with self.connection() as conn:
+            yield conn
 
     def _init_schema(self) -> None:
         with self._connection() as conn:
@@ -53,9 +88,11 @@ class PublicationStateStore:
     def stage_payload(self, publication_key: str, payload: dict[str, Any], due_at: float) -> dict[str, Any]:
         """Insert or merge one staged media-group payload."""
         with self._connection() as conn:
-            # Serialize read-modify-write so concurrent media-group arrivals do
-            # not overwrite each other.
-            conn.execute('BEGIN IMMEDIATE')
+            # Serialize standalone read-modify-write calls so concurrent
+            # media-group arrivals do not overwrite each other. When a caller
+            # already opened connection(), the outer transaction owns locking.
+            if self._connection_depth() == 1:
+                conn.execute('BEGIN IMMEDIATE')
             row = conn.execute(
                 'SELECT state_json FROM staged_publications WHERE publication_key = ?',
                 (publication_key,),
