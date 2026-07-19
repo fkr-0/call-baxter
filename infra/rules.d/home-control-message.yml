@@ -1,0 +1,16 @@
+id: home-control-message
+enabled: true
+match:
+  source: telegram
+  kind: telegram.message.new
+actions:
+  - kind: home_control.handle_message
+    args:
+      chat_id: "{{ event.attrs.chat_id }}"
+      text: "{{ event.attrs.text }}"
+      from_user_id: "{{ event.attrs.from_user_id }}"
+    on_success:
+      - kind: telegram.send_message
+        args:
+          chat_id: "{{ result.outputs.chat_id }}"
+          text: "{{ result.outputs.text }}"
