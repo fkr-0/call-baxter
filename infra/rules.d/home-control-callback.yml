@@ -1,0 +1,16 @@
+id: home-control-callback
+enabled: true
+match:
+  source: telegram
+  kind: telegram.callback_query.new
+actions:
+  - kind: home_control.handle_callback
+    args:
+      callback_query_id: "{{ event.attrs.callback_query_id }}"
+      data: "{{ event.attrs.data }}"
+      from_user_id: "{{ event.attrs.from_user_id }}"
+    on_success:
+      - kind: telegram.answer_callback_query
+        args:
+          callback_query_id: "{{ event.attrs.callback_query_id }}"
+          text: "{{ result.outputs.text }}"
