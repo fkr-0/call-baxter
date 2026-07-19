@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Made the infrastructure verification gate independent of ambient PyYAML installs,
+  so a clean GitHub runner validates the rendered Compose model successfully.
+- Required the tag-triggered release workflow to pass the complete release gate before
+  building or publishing artifacts, preventing releases from succeeding while CI fails.
+- Propagated failures from success/error follow-up actions through the action chain and
+  enabled nested follow-up chains to execute with their immediate parent result context.
+- Enforced Telegram's message and callback-answer text limits in the API client before
+  network dispatch, with regression coverage for primitive successful API results.
+- Split Home Control callback output into a bounded chat message and 200-character
+  callback acknowledgement so valid long gateway responses cannot break button flows.
+- Updated GitHub Actions to current Node 24-based releases and enabled the repository's
+  GitHub Actions Pages source so documentation builds can deploy instead of failing setup.
+- Made release publishing idempotent and added a `SHA256SUMS` asset for every wheel and
+  source archive, allowing safe workflow reruns and offline artifact verification.
+- Added the verified combined documentation PDF to release assets and its checksum to
+  the same integrity manifest as the Python distributions.
+
 ## [0.7.3] - 2026-07-19
 
 ### Added

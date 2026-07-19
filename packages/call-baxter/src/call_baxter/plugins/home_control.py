@@ -23,6 +23,8 @@ DESTRUCTIVE_OPS = frozenset({"restart_ha", "reboot_router"})
 DIRECT_OPS = frozenset({"status", "lights_on", "lights_off"})
 _ACTION_INSTANCE_KEY = "_home_control_action_instance"
 _MAX_GATEWAY_RESPONSE_BYTES = 64 * 1024
+_MAX_TELEGRAM_MESSAGE_CHARS = 4096
+_MAX_TELEGRAM_CALLBACK_ANSWER_CHARS = 200
 
 
 def _valid_scene_name(scene: str) -> bool:
@@ -32,6 +34,12 @@ def _valid_scene_name(scene: str) -> bool:
         and all(character.isalnum() or character in "_-" for character in scene)
         and len(callback_data.encode("utf-8")) <= 64
     )
+
+
+def _truncate_text(text: str, maximum: int) -> str:
+    if len(text) <= maximum:
+        return text
+    return f"{text[: maximum - 1]}…"
 
 
 def parse_command(text: str) -> str | None:
@@ -397,7 +405,7 @@ def handle_message_action(
     reply = act.handle_message(user_id=user_id, chat_id=chat_id, text=text)
     outputs: dict[str, Any] = {
         "chat_id": chat_id,
-        "text": reply["text"],
+        "text": _truncate_text(str(reply["text"]), _MAX_TELEGRAM_MESSAGE_CHARS),
         "reply_markup": _reply_markup(reply),
     }
     return ActionResult(ok=True, code="home_control.reply", outputs=outputs)
@@ -427,12 +435,17 @@ def handle_callback_action(
         chat_id=chat_id,
         callback_data=callback_data,
     )
+    reply_text = _truncate_text(str(reply["text"]), _MAX_TELEGRAM_MESSAGE_CHARS)
     return ActionResult(
         ok=True,
         code="home_control.callback_reply",
         outputs={
             "chat_id": chat_id,
-            "text": reply["text"],
+            "text": reply_text,
+            "callback_text": _truncate_text(
+                reply_text,
+                _MAX_TELEGRAM_CALLBACK_ANSWER_CHARS,
+            ),
             "reply_markup": _reply_markup(reply),
         },
     )

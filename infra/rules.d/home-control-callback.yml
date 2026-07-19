@@ -14,7 +14,7 @@ actions:
       - kind: telegram.answer_callback_query
         args:
           callback_query_id: "{{ event.attrs.callback_query_id }}"
-          text: "{{ result.outputs.text }}"
+          text: "{{ result.outputs.callback_text }}"
       - kind: telegram.send_message
         args:
           chat_id: "{{ result.outputs.chat_id }}"

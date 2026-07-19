@@ -133,7 +133,10 @@ The PDF is written to `site/assets/call-baxter-documentation.pdf`. CI uploads it
 
 - `.github/workflows/ci.yml` runs package tests, linting, type checks, package builds, the reproducible HTML/PDF docs build, and the existing full `scripts/verify.sh` gate.
 - `.github/workflows/docs.yml` deploys the searchable MkDocs site and generated PDF to GitHub Pages from `main` or `master`.
-- `.github/workflows/release.yml` builds wheel and sdist artifacts for all Python packages on tags matching `v*` and attaches them to a GitHub release.
+- `.github/workflows/release.yml` runs the complete release gate for tags matching `v*`,
+  then publishes all wheels, source archives, the verified documentation PDF, and a
+  `SHA256SUMS` manifest. Publishing is idempotent, so a failed or interrupted run can
+  be rerun without recreating the tag.
 
 ## Operator access and zrok command allowlist
 

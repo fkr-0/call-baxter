@@ -57,6 +57,45 @@ def test_send_message_rejects_invalid_reply_markup_json(reply_markup: str) -> No
         api.close()
 
 
+@pytest.mark.parametrize('text', ['', 'x' * 4097])
+def test_send_message_rejects_text_outside_telegram_limits(text: str) -> None:
+    client = Mock()
+    api = TelegramBotApi('123:test-token', client=client)
+    try:
+        with pytest.raises(ValueError, match='sendMessage text'):
+            api.send_message(123, text)
+        client.post.assert_not_called()
+    finally:
+        api.close()
+
+
+def test_answer_callback_query_accepts_boolean_result_and_telegram_text_limit() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={'ok': True, 'result': True})
+
+    with TelegramBotApi(
+        '123:test-token',
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    ) as api:
+        assert api.answer_callback_query('callback-1', text='x' * 200) == {'result': True}
+
+    assert json.loads(requests[0].content)['text'] == 'x' * 200
+
+
+def test_answer_callback_query_rejects_text_over_telegram_limit() -> None:
+    client = Mock()
+    api = TelegramBotApi('123:test-token', client=client)
+    try:
+        with pytest.raises(ValueError, match='answerCallbackQuery text'):
+            api.answer_callback_query('callback-1', text='x' * 201)
+        client.post.assert_not_called()
+    finally:
+        api.close()
+
+
 def test_get_updates_extends_http_timeout_beyond_long_poll_timeout() -> None:
     request_timeouts: list[dict[str, float]] = []
 

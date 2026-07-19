@@ -16,15 +16,33 @@ class ActionRunner:
     runtime_context: Any
 
     def run_chain(self, action: ActionInvocation, event: EventEnvelope, registry: Registry) -> tuple[list[str], bool]:
+        return self._run_chain(action, event, registry, parent_result=None)
+
+    def _run_chain(
+        self,
+        action: ActionInvocation,
+        event: EventEnvelope,
+        registry: Registry,
+        *,
+        parent_result: ActionResult | None,
+    ) -> tuple[list[str], bool]:
         refs: list[str] = []
-        rendered = action.model_copy(update={'args': render_payload(action.args, event)})
+        rendered = action.model_copy(
+            update={'args': render_payload(action.args, event, parent_result)}
+        )
         action_ref, result = self.execute(rendered, event=event, registry=registry)
         refs.append(action_ref)
+        chain_ok = result.ok
         for follow_up in (rendered.on_success if result.ok else rendered.on_error):
-            follow_rendered = follow_up.model_copy(update={'args': render_payload(follow_up.args, event, result)})
-            follow_ref, _ = self.execute(follow_rendered, event=event, registry=registry)
-            refs.append(follow_ref)
-        return refs, result.ok
+            follow_refs, follow_ok = self._run_chain(
+                follow_up,
+                event,
+                registry,
+                parent_result=result,
+            )
+            refs.extend(follow_refs)
+            chain_ok = chain_ok and follow_ok
+        return refs, chain_ok
 
     def execute(self, action: ActionInvocation, event: EventEnvelope | None, registry: Registry) -> tuple[str, ActionResult]:
         definition = registry.action_definitions.get(action.kind)

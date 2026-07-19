@@ -449,3 +449,44 @@ def test_registered_actions_keep_config_isolated_and_emit_markup(tmp_path) -> No
         for executor in (executor_a, executor_b):
             plugin_config = executor.args[0]
             plugin_config[_ACTION_INSTANCE_KEY].close()
+
+
+def test_registered_callback_action_emits_telegram_safe_text_lengths(tmp_path) -> None:
+    registry = Registry()
+    register(
+        registry,
+        {
+            "allowed_user_ids": "100",
+            "gateway_url": "http://gateway.test",
+            "gateway_token": "secret",
+            "confirmation_db": str(tmp_path / "confirmations.db"),
+        },
+    )
+    executor = registry.action_executors["home_control.handle_callback"]
+
+    try:
+        with patch.object(
+            HomeControlAction,
+            "_call_gateway",
+            return_value={"ok": True, "message": "x" * 5000},
+        ):
+            result = executor(
+                ActionInvocation(
+                    kind="home_control.handle_callback",
+                    args={
+                        "callback_query_id": "cb-long",
+                        "data": "cmd:status",
+                        "chat_id": 500,
+                        "from_user_id": 100,
+                    },
+                ),
+                object(),
+            )
+
+        assert len(result.outputs["text"]) == 4096
+        assert result.outputs["text"].endswith("…")
+        assert len(result.outputs["callback_text"]) == 200
+        assert result.outputs["callback_text"].endswith("…")
+    finally:
+        plugin_config = executor.args[0]
+        plugin_config[_ACTION_INSTANCE_KEY].close()

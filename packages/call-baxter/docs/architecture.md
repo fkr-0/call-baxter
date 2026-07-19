@@ -80,3 +80,8 @@ Ingress and poller event-publication errors propagate to the caller. Webhooks th
 Parallel rules wait for every submitted action and propagate the first contract or template exception after collecting completed audit references. Executor-level failures remain normal `ActionResult(ok=False)` records.
 
 For rules configured with both `execution_mode: parallel` and `stop_on_error: true`, actions execute sequentially. Starting every action concurrently would make the stop guarantee impossible to honor.
+
+Action follow-ups are recursive. Each `on_success` or `on_error` action renders against
+the result of its immediate parent, and its own follow-ups run in turn. A failed
+follow-up marks the complete chain failed; this allows `stop_on_error` to stop later
+top-level actions when delivery, acknowledgement, or recovery work did not succeed.

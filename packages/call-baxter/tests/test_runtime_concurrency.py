@@ -174,6 +174,33 @@ def test_parallel_rule_with_stop_on_error_runs_sequentially_and_stops(tmp_path: 
     assert actions[0]['status'] == 'error'
 
 
+def test_stop_on_error_honors_failed_success_follow_up(tmp_path: Path) -> None:
+    calls: list[int] = []
+
+    def executor(action: ActionInvocation, runtime: RuntimeApp) -> ActionResult:
+        index = int(action.args['idx'])
+        calls.append(index)
+        return ActionResult(ok=index != 99, code='failed' if index == 99 else 'ok')
+
+    runtime = _parallel_runtime(tmp_path, executor)
+    _, rules = runtime.state.snapshot()
+    rules[0].stop_on_error = True
+    rules[0].actions[0].on_success = [
+        ActionInvocation(kind='test.action', args={'idx': 99})
+    ]
+    event = EventEnvelope(
+        source='test',
+        kind='test.event',
+        occurred_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+        attrs={},
+    )
+
+    runtime.publish_event(event)
+
+    assert calls == [1, 99]
+    assert [item['status'] for item in runtime.list_actions()] == ['ok', 'error']
+
+
 def test_parallel_rule_propagates_action_contract_errors(tmp_path: Path) -> None:
     calls: list[int] = []
 

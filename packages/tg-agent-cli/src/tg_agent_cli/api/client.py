@@ -8,6 +8,14 @@ import httpx
 
 from ..errors import TelegramApiError
 
+_MAX_MESSAGE_TEXT_CHARS = 4096
+_MAX_CALLBACK_ANSWER_TEXT_CHARS = 200
+
+
+def _validate_text_length(name: str, text: str, *, minimum: int, maximum: int) -> None:
+    if not minimum <= len(text) <= maximum:
+        raise ValueError(f"{name} must contain {minimum}-{maximum} characters")
+
 
 class TelegramBotApi:
     def __init__(
@@ -124,6 +132,12 @@ class TelegramBotApi:
         reply_to_message_id: int | None = None,
         reply_markup: dict[str, Any] | str | None = None,
     ) -> dict[str, Any]:
+        _validate_text_length(
+            "sendMessage text",
+            text,
+            minimum=1,
+            maximum=_MAX_MESSAGE_TEXT_CHARS,
+        )
         payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
         if reply_to_message_id is not None:
             payload["reply_parameters"] = {"message_id": reply_to_message_id}
@@ -188,6 +202,13 @@ class TelegramBotApi:
     def answer_callback_query(
         self, callback_query_id: str, text: str | None = None, show_alert: bool = False
     ) -> dict[str, Any]:
+        if text is not None:
+            _validate_text_length(
+                "answerCallbackQuery text",
+                text,
+                minimum=0,
+                maximum=_MAX_CALLBACK_ANSWER_TEXT_CHARS,
+            )
         payload: dict[str, Any] = {"callback_query_id": callback_query_id, "show_alert": show_alert}
         if text:
             payload["text"] = text

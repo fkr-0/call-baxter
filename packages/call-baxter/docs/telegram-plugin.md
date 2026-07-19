@@ -76,6 +76,14 @@ example:
 The Telegram API client also accepts a JSON string for compatibility, validates that
 it decodes to an object, and sends it as a JSON object in the Bot API request.
 
+The client validates Telegram text boundaries before making a request:
+
+- `telegram.send_message` requires 1–4096 characters;
+- `telegram.answer_callback_query` accepts at most 200 characters.
+
+This makes invalid rules fail as audited action results locally instead of depending on
+a remote Bot API rejection.
+
 ## What can move into `call-baxter`
 
 Good fits for the generic runtime:

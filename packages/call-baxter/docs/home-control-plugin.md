@@ -111,6 +111,10 @@ response uses `{"ok": true, "message": "..."}`. Responses must be JSON objects a
 are limited to 64 KiB. Network, decoding, shape, and size errors are converted into a
 safe user-facing response without exposing exception details or credentials.
 
+Gateway messages are bounded again at the Telegram boundary: chat messages are capped
+at 4096 characters and callback notifications at 200 characters. The complete bounded
+message is sent to the chat while the shorter notification acknowledges the button.
+
 ## Verification
 
 Focused unit and runtime acceptance tests:

@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE="${ROOT}/infra/docker-compose.yml"
 HOME_COMPOSE="${ROOT}/infra/docker-compose.home-control.yml"
 CI="${ROOT}/.github/workflows/ci.yml"
+RELEASE_CI="${ROOT}/.github/workflows/release.yml"
 
 require_grep() {
   local pattern="$1"
@@ -24,6 +25,8 @@ require_grep 'cancel-in-progress:[[:space:]]+true' "$CI" 'CI concurrency must ca
 require_grep 'docker build -f infra/Dockerfile \.' "$CI" 'CI must build the Docker image'
 require_grep 'smoke-container.sh minimal' "$CI" 'CI must smoke-test the minimal container'
 require_grep 'smoke-container.sh home-control' "$CI" 'CI must smoke-test the Home Control container'
+require_grep 'verify-release.sh' "$RELEASE_CI" 'tag releases must run the complete release gate before publishing'
+require_grep 'needs:[[:space:]]+verify' "$RELEASE_CI" 'release artifact builds must depend on the release gate'
 
 require_grep 'TGCLI_BOT_TOKEN:[[:space:]]+[$]\{TGCLI_BOT_TOKEN:[?]TGCLI_BOT_TOKEN is required\}' "$COMPOSE" 'TGCLI_BOT_TOKEN must be required in Compose'
 require_grep 'TELEGRAM_WEBHOOK_SECRET:[[:space:]]+[$]\{TELEGRAM_WEBHOOK_SECRET:[?]TELEGRAM_WEBHOOK_SECRET is required\}' "$COMPOSE" 'TELEGRAM_WEBHOOK_SECRET must be required in Compose'
@@ -34,13 +37,19 @@ require_grep '^      - ./deploy/home-control.yml:/srv/config/call-baxter.yml:ro$
 require_grep 'HOME_CONTROL_ALLOWED_USER_IDS:[[:space:]]+[$]\{HOME_CONTROL_ALLOWED_USER_IDS:[?]' "$HOME_COMPOSE" 'Home Control user allowlist must be required'
 require_grep 'HOME_CONTROL_GATEWAY_TOKEN:[[:space:]]+[$]\{HOME_CONTROL_GATEWAY_TOKEN:[?]' "$HOME_COMPOSE" 'Home Control gateway token must be required'
 
-python3 - <<'PY' "$COMPOSE"
+COMPOSE_JSON="$(mktemp)"
+trap 'rm -f "${COMPOSE_JSON}"' EXIT
+(
+  cd "${ROOT}/infra"
+  docker compose --env-file .env.example -f docker-compose.yml config --format json
+) >"${COMPOSE_JSON}"
+python3 - "${COMPOSE_JSON}" <<'PY'
 from __future__ import annotations
+import json
 import sys
 from pathlib import Path
-import yaml
 
-compose = yaml.safe_load(Path(sys.argv[1]).read_text(encoding='utf-8'))
+compose = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
 caddy = compose.get('services', {}).get('caddy', {})
 required = {
     'user': '10001:10001',

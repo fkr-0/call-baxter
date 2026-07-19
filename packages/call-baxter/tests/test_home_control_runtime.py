@@ -126,7 +126,8 @@ def test_callback_rule_answers_and_does_not_reprocess_parent_bot_message(
     assert result.matched_rule_ids == ["home-control-callback"]
     assert runtime.list_actions(kind="home_control.handle_message") == []
     assert len(runtime.list_actions(kind="home_control.handle_callback")) == 1
-    assert len(runtime.list_actions(kind="telegram.answer_callback_query")) == 1
+    answer_action = runtime.list_actions(kind="telegram.answer_callback_query")[0]
+    assert answer_action["args"]["text"] == "lights_off: accepted"
     send_action = runtime.list_actions(kind="telegram.send_message")[0]
     assert send_action["args"]["chat_id"] == 123
     assert send_action["args"]["reply_markup"]["inline_keyboard"][0][1] == {
