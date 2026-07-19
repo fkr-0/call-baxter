@@ -35,7 +35,49 @@ Run the daemon over a Unix socket for deployment:
 
 ```bash
 call-baxterd --config-file ../../infra/deploy/call-baxter.yml --database-url ../../infra/data/cb.db --uds ../../infra/run/cb.sock
+call-baxter \
+  --config-file ../../infra/deploy/call-baxter.yml \
+  --daemon-url http+unix:///absolute/path/to/cb.sock \
+  health
 ```
+
+The UDS-aware `call-baxter health` command is suitable for local service checks and
+Docker health checks without opening a TCP listener.
+
+## Configuration behavior
+
+Every YAML string value supports environment expansion:
+
+```yaml
+plugins:
+  - module: call_baxter.plugins.telegram
+    config:
+      bot_token: ${TELEGRAM_BOT_TOKEN}
+      api_base: ${TELEGRAM_API_BASE:-https://api.telegram.org}
+```
+
+`${VAR}` expands to the environment value or an empty string. `${VAR:-default}` uses
+the default when the variable is unset or empty. The daemon watches its configuration
+file by default and atomically reloads valid changes. Invalid replacements are logged
+and the active runtime remains unchanged. Configure the watcher with:
+
+- `CALL_BAXTER_CONFIG_RELOAD_ENABLED=false` to disable it.
+- `CALL_BAXTER_CONFIG_RELOAD_SECONDS=1.0` to change the polling interval.
+
+Webhook endpoints acknowledge asynchronously by default, while ordinary ingress stays
+synchronous:
+
+```text
+POST /v1/webhooks/{name}            # async by default
+POST /v1/webhooks/{name}?async=false
+POST /v1/ingress/{name}             # sync by default
+POST /v1/ingress/{name}?async=true
+GET  /v1/ingress/results/{receipt}
+```
+
+Async calls return `{"accepted": true, "ref": "ing:...", "status": "accepted"}`.
+Receipt state is process-local and intended for short-lived diagnostics, not durable
+workflow storage.
 
 ## What this scaffold proves
 

@@ -1,7 +1,5 @@
 import time
-from unittest.mock import MagicMock, patch
-
-import pytest
+from unittest.mock import patch
 
 from call_baxter.plugins.home_control import (
     ConfirmationStore,
@@ -124,7 +122,7 @@ class TestHomeControlAction:
 
     def test_scene_calls_gateway(self):
         with patch.object(self.action, "_call_gateway", return_value={"ok": True, "operation": "scene:evening", "message": "accepted"}) as mock_gw:
-            reply = self.action.handle_message(user_id=100, chat_id=500, text="/scene evening")
+            self.action.handle_message(user_id=100, chat_id=500, text="/scene evening")
         mock_gw.assert_called_once_with("scene:evening")
 
     def test_destructive_creates_confirmation(self):

@@ -1,0 +1,165 @@
+# call-baxter — operational issues & improvements from home-control deployment
+# 2026-07-19: discovered during webhook-mode deployment to VPS
+# Resolved in coordinated release 0.7.0.
+
+# ============================================================================
+# ASYNC INGRESS (highest priority — blocks webhook integrations)
+# ============================================================================
+
+- id: ASYNC-001
+  title: Ingress/webhook endpoints must return 200 immediately, process async
+  severity: critical
+  package: call-baxter
+  file: packages/call-baxter/src/call_baxter/daemon/app.py
+  status: done
+  resolved_in: 0.7.0
+  description: >
+    post_ingress() and post_webhook() call rt().run_ingress() synchronously.
+    The HTTP response is only sent AFTER the full event pipeline completes
+    (rule matching, action execution, external API calls). When actions involve
+    network calls (e.g. Home Assistant via zrok tunnel, Telegram sendMessage),
+    response times are 200ms-21s. Telegram's webhook delivery expects a response
+    within ~5s and marks delivery as failed otherwise.
+  impact: >
+    Any webhook source (Telegram, GitHub, etc.) that expects fast acknowledgement
+    will time out and retry, causing duplicate processing or permanent failure.
+    Required deploying an external async proxy (webhook-proxy.py) as a workaround.
+  approach: >
+    1. Accept the webhook payload and validate auth synchronously.
+    2. Return 200 immediately with a receipt (e.g. {"accepted": true, "ref": "ing:42"}).
+    3. Dispatch run_ingress() to a background asyncio.Task or thread.
+    4. Optionally: add a /v1/ingress/results/{ref} endpoint for polling outcome.
+  acceptance_criteria:
+    - Ingress endpoints respond in <50ms regardless of action duration
+    - Event processing still completes and actions still fire
+    - Errors in background processing are logged, not swallowed
+    - Existing synchronous /v1/events/publish behavior is unchanged (separate concern)
+
+- id: ASYNC-002
+  title: Add configurable sync/async mode per ingress endpoint
+  severity: medium
+  package: call-baxter
+  file: packages/call-baxter/src/call_baxter/daemon/app.py
+  status: done
+  resolved_in: 0.7.0
+  description: >
+    Some callers (internal tools, CLI) benefit from synchronous responses that
+    include the action result. Webhook sources need async. This should be
+    configurable per-ingress or via a query parameter (?sync=true).
+  approach: >
+    Add ?async=true (default for /v1/webhooks/*) and ?async=false (default for
+    /v1/ingress/*) query parameter. Or use Accept header: application/json for
+    sync result, text/plain for fire-and-forget acknowledgement.
+  depends_on: ASYNC-001
+
+- id: ASYNC-003
+  title: Log ingress event processing start and completion
+  severity: medium
+  package: call-baxter
+  file: packages/call-baxter/src/call_baxter/daemon/app.py
+  status: done
+  resolved_in: 0.7.0
+  description: >
+    When processing moves to background, there is no log output showing what
+    happened. The only visibility is uvicorn access logs showing the inbound
+    POST. Need application-level logging of event dispatch and action results.
+  approach: >
+    Log at INFO level: ingress received (source, event kind), rules matched (count),
+    actions executed (names, success/failure). Log at WARNING for action failures.
+
+# ============================================================================
+# OPERATIONAL ISSUES (from deployment experience)
+# ============================================================================
+
+- id: OPS-001
+  title: Polling fails silently when offset persistence is misconfigured
+  severity: high
+  package: call-baxter
+  file: packages/call-baxter/src/call_baxter/plugins/telegram.py
+  status: done
+  resolved_in: 0.7.0
+  description: >
+    The telegram.updates poller re-fetches ALL pending updates on every cycle
+    when no database_url is configured in the schedule config. This causes
+    infinite re-processing of the same messages. No warning is logged.
+  approach: >
+    Log a warning at startup when a poller has no offset persistence configured.
+    Consider making database_url mandatory for the telegram.updates poller.
+
+- id: OPS-002
+  title: database_url path resolution is surprising
+  severity: medium
+  package: tg-agent-cli
+  file: packages/tg-agent-cli/src/tg_agent_cli/config.py
+  status: done
+  resolved_in: 0.7.0
+  description: >
+    resolve_database_path("sqlite:///srv/data/foo.db") strips the scheme then
+    prepends a base directory, producing /opt/baxter/srv/data/foo.db. Callers
+    must pass bare paths. This is undocumented and unintuitive.
+  approach: >
+    Accept sqlite:// URIs with three slashes for absolute paths. Or reject
+    sqlite:// at validation with a clear error pointing to bare path syntax.
+
+- id: OPS-003
+  title: ${VAR} expansion in YAML config is undocumented
+  severity: low
+  package: call-baxter
+  file: packages/call-baxter/src/call_baxter/config.py
+  status: done
+  resolved_in: 0.7.0
+  description: >
+    Config YAML supports ${VAR} and ${VAR:-default} for env var expansion but
+    this is nowhere documented. Users discover it from examples or source.
+  approach: >
+    Document in README and --help output which config fields support expansion.
+
+- id: OPS-004
+  title: No config hot-reload — requires container restart
+  severity: low
+  package: call-baxter
+  file: packages/call-baxter/src/call_baxter/daemon/app.py
+  status: done
+  resolved_in: 0.7.0
+  description: >
+    When mounted config YAML changes on disk, the running daemon doesn't detect
+    it. Docker Compose won't recreate the container unless compose file changes.
+  approach: >
+    Watch config file for mtime changes and auto-reload, or add SIGHUP handler.
+
+- id: OPS-005
+  title: Healthcheck not possible in UDS mode
+  severity: low
+  package: call-baxter
+  file: packages/call-baxter/src/call_baxter/daemon/app.py
+  status: done
+  resolved_in: 0.7.0
+  description: >
+    In --uds mode there's no TCP port for Docker HEALTHCHECK or monitoring.
+    Had to switch entirely to TCP binding for health + ingress.
+  approach: >
+    Support both simultaneously (UDS for local admin, TCP for ingress/health),
+    or add a `call-baxter health` CLI that checks UDS socket.
+
+# ============================================================================
+# VALIDATION CURL — for testing webhook endpoint
+# ============================================================================
+#
+# Direct to Call Baxter (synchronous override, returns event result):
+#
+#   curl -X POST \
+#     -H "Content-Type: application/json" \
+#     -H "Authorization: Bearer $CALL_BAXTER_INGRESS_TOKEN" \
+#     -d '{"update_id":1,"message":{"message_id":1,"from":{"id":94097017,"first_name":"Test"},"chat":{"id":94097017,"type":"private"},"date":1700000000,"text":"status"}}' \
+#     'http://127.0.0.1:8943/v1/webhooks/telegram.update?async=false'
+#
+# Direct webhook delivery through Caddy (returns 200 immediately; no async proxy):
+#
+#   curl -X POST \
+#     -H "Content-Type: application/json" \
+#     -H "X-Telegram-Bot-Api-Secret-Token: $CALL_BAXTER_INGRESS_TOKEN" \
+#     -d '{"update_id":1,"message":{"message_id":1,"from":{"id":94097017,"first_name":"Test"},"chat":{"id":94097017,"type":"private"},"date":1700000000,"text":"status"}}' \
+#     https://fkr.dev/tg_wh_1db25be1e32605e9beb272368d0c23dd
+#
+# Expected: HTTP 200
+# Verify delivery: docker logs home-control-call-baxter-1 | grep "POST /v1/webhooks"

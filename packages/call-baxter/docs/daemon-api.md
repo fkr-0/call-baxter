@@ -7,6 +7,19 @@
 
 `POST /v1/reload` rereads the original YAML configuration file. It validates plugins and the complete rule set, reconciles schedules transactionally, disables removed schedules, and only then swaps the live runtime state. Invalid or duplicate rules return an error and leave the current runtime active.
 
+The daemon also watches the configuration file by default. Changes are reloaded through
+the same validated atomic path. Set `CALL_BAXTER_CONFIG_RELOAD_ENABLED=false` to disable
+the watcher or `CALL_BAXTER_CONFIG_RELOAD_SECONDS` to change its interval.
+
+For a daemon bound only to a Unix socket, run:
+
+```bash
+call-baxter \
+  --config-file /etc/call-baxter/config.yml \
+  --daemon-url http+unix:///run/call-baxter/cb.sock \
+  health
+```
+
 ## Registry and rule inspection
 
 - `GET /v1/plugins`
@@ -24,9 +37,28 @@
 ## Ingress and pollers
 
 - `GET /v1/ingress`
-- `POST /v1/ingress/{name}`
+- `POST /v1/ingress/{name}` — synchronous by default; add `?async=true` for a receipt
+- `POST /v1/webhooks/{name}` — asynchronous by default; add `?async=false` for the result
+- `GET /v1/ingress/results/{receipt_ref}` — inspect an in-process async receipt
 - `GET /v1/pollers`
 - `POST /v1/pollers/{name}/run`
+
+Async ingress validates authentication and the ingress name before returning HTTP 200.
+Processing then runs outside the ASGI event loop. Completion, matched-rule counts, action
+statuses, and failures are logged. A receipt progresses through `accepted`, `processing`,
+and either `complete` or `failed`.
+
+The synchronous `/v1/events/publish` contract is unchanged.
+
+`telegram.updates` schedules should configure an explicit `offset` or one of
+`projection_database_url`, `database_url`, or `tg_database_url`. The daemon logs a startup
+warning when an enabled Telegram polling schedule lacks all offset persistence.
+
+## YAML environment expansion
+
+All YAML string values support `${VAR}` and `${VAR:-default}`. The latter uses its
+default when the environment variable is unset or empty. Expansion happens before
+Pydantic validation and before every manual or automatic reload.
 
 ## Schedules
 

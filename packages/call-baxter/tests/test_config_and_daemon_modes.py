@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import time
 from types import ModuleType, SimpleNamespace
 import sys
 
@@ -60,25 +61,33 @@ def test_webhook_route_accepts_raw_payload_without_wrapper(tmp_path: Path) -> No
         encoding='utf-8',
     )
     app = create_app(str(config_path), str(tmp_path / 'state.db'))
-    client = TestClient(app)
-
-    resp = client.post(
-        '/v1/webhooks/telegram.update',
-        json={
-            'update_id': 1,
-            'message': {
-                'message_id': 99,
-                'date': 1710000000,
-                'text': 'hello',
-                'chat': {'id': 123, 'type': 'private'},
-                'from': {'id': 7, 'is_bot': False, 'first_name': 'Alice'},
+    with TestClient(app) as client:
+        resp = client.post(
+            '/v1/webhooks/telegram.update',
+            json={
+                'update_id': 1,
+                'message': {
+                    'message_id': 99,
+                    'date': 1710000000,
+                    'text': 'hello',
+                    'chat': {'id': 123, 'type': 'private'},
+                    'from': {'id': 7, 'is_bot': False, 'first_name': 'Alice'},
+                },
             },
-        },
-    )
+        )
+        receipt_ref = resp.json()['ref']
+        result = client.get(f'/v1/ingress/results/{receipt_ref}')
+        for _ in range(50):
+            if result.json()['status'] == 'complete':
+                break
+            time.sleep(0.01)
+            result = client.get(f'/v1/ingress/results/{receipt_ref}')
 
     assert resp.status_code == 200
-    assert resp.json()['ingress_name'] == 'telegram.update'
-    assert resp.json()['emitted_refs']
+    assert resp.json()['accepted'] is True
+    assert result.json()['status'] == 'complete'
+    assert result.json()['result']['ingress_name'] == 'telegram.update'
+    assert result.json()['result']['emitted_refs']
 
 
 def test_uvicorn_kwargs_prefer_unix_socket() -> None:

@@ -24,9 +24,21 @@ class EventBus:
         if handler is None:
             raise KeyError(f'unknown ingress: {name}')
         refs: list[str] = []
+        matched_rule_ids: list[str] = []
+        action_refs: list[str] = []
         for event in handler(payload):
-            refs.append(self.publish_event(event).event_ref)
-        return IngressResult(ingress_name=name, emitted_refs=refs)
+            published = self.publish_event(event)
+            refs.append(published.event_ref)
+            for rule_id in published.matched_rule_ids:
+                if rule_id not in matched_rule_ids:
+                    matched_rule_ids.append(rule_id)
+            action_refs.extend(published.action_refs)
+        return IngressResult(
+            ingress_name=name,
+            emitted_refs=refs,
+            matched_rule_ids=matched_rule_ids,
+            action_refs=action_refs,
+        )
 
     def run_poller(self, name: str, config: dict[str, Any] | None = None) -> PollerRunResult:
         registry, _ = self.state.snapshot()

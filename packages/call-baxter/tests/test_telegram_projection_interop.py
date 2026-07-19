@@ -1,7 +1,10 @@
 from datetime import datetime, timezone
+import logging
 from pathlib import Path
 import sys
 from types import ModuleType
+
+import pytest
 
 from call_baxter.config import RuntimeFileConfig
 from call_baxter.models import ActionInvocation, EventEnvelope
@@ -104,6 +107,41 @@ def test_telegram_poller_emits_events_from_plugin_api_factory(tmp_path: Path) ->
     assert result.emitted_refs
     events = runtime.list_events(kind='telegram.message.new')
     assert events[0]['attrs']['text'] == 'from-poller'
+
+
+def test_telegram_poll_schedule_warns_at_startup_without_offset_persistence(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rules_dir = tmp_path / 'rules.d'
+    rules_dir.mkdir()
+    config_path = tmp_path / 'config.yml'
+    config_path.write_text(
+        '\n'.join(
+            [
+                'plugins:',
+                '  - module: call_baxter.plugins.telegram',
+                '    config:',
+                '      api_factory: call_baxter.testing.fake_telegram:FakeTelegramApi',
+                f'rules_dir: {rules_dir}',
+                'schedules:',
+                '  - name: telegram-poll',
+                '    poller: telegram.updates',
+                '    interval_seconds: 10',
+            ]
+        ),
+        encoding='utf-8',
+    )
+
+    caplog.set_level(logging.WARNING, logger='call_baxter.runtime')
+    build_runtime(RuntimeFileConfig.load(config_path), database_url=tmp_path / 'cb.db')
+
+    warnings = [
+        record.message
+        for record in caplog.records
+        if 'neither an explicit offset nor a projection database' in record.message
+    ]
+    assert len(warnings) == 1
 
 
 def test_telegram_plugin_closes_temporary_api_clients(tmp_path: Path) -> None:

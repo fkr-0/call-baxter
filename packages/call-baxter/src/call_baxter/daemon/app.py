@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
+from datetime import datetime, timezone
 import hmac
 import logging
 from pathlib import Path
 from typing import Any
 import os
+from uuid import uuid4
 
 import uvicorn
-from fastapi import Body, FastAPI, Header, HTTPException, Request
+from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, CliApp, SettingsConfigDict
@@ -88,7 +90,10 @@ def _require_ingress_auth(authorization: str | None, expected_token: str | None)
 
 
 def _is_ingress_execution_path(path: str) -> bool:
-    return path.startswith("/v1/ingress/") or path.startswith("/v1/webhooks/")
+    return (
+        path.startswith("/v1/ingress/")
+        and not path.startswith("/v1/ingress/results/")
+    ) or path.startswith("/v1/webhooks/")
 
 
 def _uvicorn_kwargs(*, host: str, port: int, uds: str | None) -> dict[str, Any]:
@@ -123,6 +128,129 @@ async def _run_schedule_loop(
             continue
 
 
+async def _run_config_reload_loop(
+    runtime: RuntimeApp,
+    *,
+    config_path: Path,
+    interval_seconds: float,
+    stop_event: asyncio.Event,
+) -> None:
+    """Reload a validated runtime configuration after an on-disk change."""
+    try:
+        last_signature: tuple[int, int, int] | None = (
+            config_path.stat().st_ino,
+            config_path.stat().st_mtime_ns,
+            config_path.stat().st_size,
+        )
+    except OSError:
+        last_signature = None
+
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
+            continue
+        except TimeoutError:
+            pass
+
+        try:
+            stat = config_path.stat()
+            signature: tuple[int, int, int] | None = (
+                stat.st_ino,
+                stat.st_mtime_ns,
+                stat.st_size,
+            )
+        except OSError:
+            signature = None
+        if signature == last_signature:
+            continue
+        last_signature = signature
+        if signature is None:
+            _log.warning("Runtime config disappeared; keeping active configuration: %s", config_path)
+            continue
+        try:
+            result = await asyncio.to_thread(runtime.reload)
+        except Exception:
+            _log.exception("Automatic runtime config reload failed; keeping active configuration")
+        else:
+            _log.info("Runtime config reloaded automatically: %s", result)
+
+
+def _ingress_exists(runtime: RuntimeApp, name: str) -> bool:
+    return any(item.get("name") == name for item in runtime.list_ingress())
+
+
+def _action_summaries(runtime: RuntimeApp, action_refs: list[str]) -> list[dict[str, Any]]:
+    wanted = set(action_refs)
+    if not wanted:
+        return []
+    return [
+        {
+            "ref": item.get("ref"),
+            "kind": item.get("kind"),
+            "status": item.get("status"),
+            "error": item.get("error"),
+        }
+        for item in runtime.list_actions()
+        if item.get("ref") in wanted
+    ]
+
+
+async def _process_ingress(
+    runtime: RuntimeApp,
+    *,
+    name: str,
+    payload: dict[str, Any],
+    receipt_ref: str | None = None,
+    receipts: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Execute blocking ingress work outside the event loop with diagnostics."""
+    _log.info("Ingress processing started: name=%s receipt=%s", name, receipt_ref or "sync")
+    if receipt_ref is not None and receipts is not None:
+        receipts[receipt_ref]["status"] = "processing"
+        receipts[receipt_ref]["started_at"] = datetime.now(timezone.utc).isoformat()
+    try:
+        result = await asyncio.to_thread(runtime.run_ingress, name, payload)
+    except Exception as exc:
+        if receipt_ref is not None and receipts is not None:
+            receipts[receipt_ref].update(
+                {
+                    "status": "failed",
+                    "finished_at": datetime.now(timezone.utc).isoformat(),
+                    "error": str(exc),
+                }
+            )
+        _log.exception("Ingress processing failed: name=%s receipt=%s", name, receipt_ref or "sync")
+        raise
+
+    dumped = result.model_dump()
+    actions = _action_summaries(runtime, result.action_refs)
+    failed_actions = [item for item in actions if item.get("status") != "ok"]
+    log = _log.warning if failed_actions else _log.info
+    log(
+        "Ingress processing completed: name=%s receipt=%s events=%d rules=%d actions=%s",
+        name,
+        receipt_ref or "sync",
+        len(result.emitted_refs),
+        len(result.matched_rule_ids),
+        actions,
+    )
+    if receipt_ref is not None and receipts is not None:
+        receipts[receipt_ref].update(
+            {
+                "status": "complete",
+                "finished_at": datetime.now(timezone.utc).isoformat(),
+                "result": dumped,
+                "actions": actions,
+            }
+        )
+    return dumped
+
+
+def _trim_receipts(receipts: dict[str, dict[str, Any]], maximum: int = 1000) -> None:
+    while len(receipts) >= maximum:
+        receipts.pop(next(iter(receipts)))
+
+
 def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     """Create and configure the FastAPI application with all endpoints.
 
@@ -143,29 +271,55 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
         0.1,
         float(os.getenv("CALL_BAXTER_SCHEDULER_TICK_SECONDS", "1.0")),
     )
+    config_reload_enabled = _env_bool("CALL_BAXTER_CONFIG_RELOAD_ENABLED", True)
+    config_reload_seconds = max(
+        0.1,
+        float(os.getenv("CALL_BAXTER_CONFIG_RELOAD_SECONDS", "1.0")),
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        stop_event: asyncio.Event | None = None
-        task: asyncio.Task[None] | None = None
+        stop_event = asyncio.Event()
+        service_tasks: list[asyncio.Task[None]] = []
         if scheduler_enabled:
-            stop_event = asyncio.Event()
-            task = asyncio.create_task(
-                _run_schedule_loop(
-                    runtime,
-                    interval_seconds=scheduler_tick_seconds,
-                    stop_event=stop_event,
-                ),
-                name="call-baxter-schedule-runner",
+            service_tasks.append(
+                asyncio.create_task(
+                    _run_schedule_loop(
+                        runtime,
+                        interval_seconds=scheduler_tick_seconds,
+                        stop_event=stop_event,
+                    ),
+                    name="call-baxter-schedule-runner",
+                )
             )
-            app.state.schedule_stop_event = stop_event
-            app.state.schedule_task = task
+        if config_reload_enabled:
+            service_tasks.append(
+                asyncio.create_task(
+                    _run_config_reload_loop(
+                        runtime,
+                        config_path=Path(config_file).resolve(),
+                        interval_seconds=config_reload_seconds,
+                        stop_event=stop_event,
+                    ),
+                    name="call-baxter-config-reloader",
+                )
+            )
+        app.state.service_stop_event = stop_event
+        app.state.service_tasks = service_tasks
         try:
             yield
         finally:
-            if stop_event is not None:
-                stop_event.set()
-            if task is not None:
+            stop_event.set()
+            for task in tuple(app.state.ingress_tasks):
+                if task.done():
+                    continue
+                try:
+                    await asyncio.wait_for(task, timeout=5.0)
+                except TimeoutError:
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
+            for task in service_tasks:
                 try:
                     await asyncio.wait_for(task, timeout=5.0)
                 except TimeoutError:
@@ -175,11 +329,13 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Call Baxter Daemon",
-        version="0.6.1",  # kept in sync with pyproject.toml
+        version="0.7.0",  # kept in sync with pyproject.toml
         description="Event-driven runtime with plugin system and rule engine",
         lifespan=lifespan,
     )
     app.state.runtime = runtime
+    app.state.ingress_receipts = {}
+    app.state.ingress_tasks = set()
 
     @app.middleware("http")
     async def require_admin_api_key(request: Request, call_next):
@@ -346,30 +502,106 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
         return {"items": rt().list_ingress()}
 
     @app.post("/v1/ingress/{name:path}", tags=["Ingress"])
-    def post_ingress(
+    async def post_ingress(
         name: str,
         body: dict[str, Any] = Body(...),
         authorization: str | None = Header(default=None, alias="Authorization"),
+        async_mode: bool = Query(default=False, alias="async"),
     ) -> Any:
-        """Run an ingress point with the provided payload."""
+        """Run an ingress synchronously by default, or return an async receipt."""
         try:
             _require_ingress_auth(authorization, ingress_token)
-            return rt().run_ingress(name, _unwrap_ingress_body(body)).model_dump()
+            runtime_app = rt()
+            if not _ingress_exists(runtime_app, name):
+                raise KeyError(f"unknown ingress: {name}")
+            payload = _unwrap_ingress_body(body)
+            if not async_mode:
+                return await _process_ingress(runtime_app, name=name, payload=payload)
+
+            receipts = app.state.ingress_receipts
+            _trim_receipts(receipts)
+            receipt_ref = f"ing:{uuid4().hex}"
+            receipts[receipt_ref] = {
+                "ref": receipt_ref,
+                "ingress_name": name,
+                "status": "accepted",
+                "accepted_at": datetime.now(timezone.utc).isoformat(),
+            }
+            task = asyncio.create_task(
+                _process_ingress(
+                    runtime_app,
+                    name=name,
+                    payload=payload,
+                    receipt_ref=receipt_ref,
+                    receipts=receipts,
+                ),
+                name=f"call-baxter-ingress-{receipt_ref}",
+            )
+            app.state.ingress_tasks.add(task)
+            task.add_done_callback(app.state.ingress_tasks.discard)
+            task.add_done_callback(lambda completed: completed.exception() if not completed.cancelled() else None)
+            return {"accepted": True, "ref": receipt_ref, "status": "accepted"}
         except (KeyError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/v1/webhooks/{name:path}", tags=["Ingress"])
-    def post_webhook(
+    async def post_webhook(
         name: str,
         body: dict[str, Any] = Body(...),
         authorization: str | None = Header(default=None, alias="Authorization"),
+        telegram_secret: str | None = Header(
+            default=None,
+            alias="X-Telegram-Bot-Api-Secret-Token",
+        ),
+        async_mode: bool = Query(default=True, alias="async"),
     ) -> Any:
-        """Handle webhook calls - alias for ingress endpoint."""
+        """Handle webhook calls asynchronously by default."""
         try:
-            _require_ingress_auth(authorization, ingress_token)
-            return rt().run_ingress(name, _unwrap_ingress_body(body)).model_dump()
+            if telegram_secret is not None and ingress_token is not None:
+                if not hmac.compare_digest(telegram_secret, ingress_token):
+                    raise HTTPException(status_code=403, detail="Invalid token")
+            else:
+                _require_ingress_auth(authorization, ingress_token)
+            runtime_app = rt()
+            if not _ingress_exists(runtime_app, name):
+                raise KeyError(f"unknown ingress: {name}")
+            payload = _unwrap_ingress_body(body)
+            if not async_mode:
+                return await _process_ingress(runtime_app, name=name, payload=payload)
+
+            receipts = app.state.ingress_receipts
+            _trim_receipts(receipts)
+            receipt_ref = f"ing:{uuid4().hex}"
+            receipts[receipt_ref] = {
+                "ref": receipt_ref,
+                "ingress_name": name,
+                "status": "accepted",
+                "accepted_at": datetime.now(timezone.utc).isoformat(),
+            }
+            task = asyncio.create_task(
+                _process_ingress(
+                    runtime_app,
+                    name=name,
+                    payload=payload,
+                    receipt_ref=receipt_ref,
+                    receipts=receipts,
+                ),
+                name=f"call-baxter-webhook-{receipt_ref}",
+            )
+            app.state.ingress_tasks.add(task)
+            task.add_done_callback(app.state.ingress_tasks.discard)
+            task.add_done_callback(lambda completed: completed.exception() if not completed.cancelled() else None)
+            return {"accepted": True, "ref": receipt_ref, "status": "accepted"}
         except (KeyError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/v1/ingress/results/{receipt_ref}", tags=["Ingress"])
+    def get_ingress_result(receipt_ref: str) -> dict[str, Any]:
+        """Return the current state of an asynchronous ingress receipt."""
+        receipt = app.state.ingress_receipts.get(receipt_ref)
+        if receipt is None:
+            raise HTTPException(status_code=404, detail=f"unknown ingress receipt: {receipt_ref}")
+        return dict(receipt)
 
     # ============================================================================
     # Pollers
@@ -436,7 +668,12 @@ class DaemonSettings(BaseSettings):
         cli_implicit_flags=True,
     )
 
-    config_file: str = Field(description="Path to configuration file")
+    config_file: str = Field(
+        description=(
+            "Path to YAML configuration; string values support ${VAR} and "
+            "${VAR:-default} expansion"
+        )
+    )
     database_url: str | None = Field(default=None, description="Override database URL")
     host: str = Field(default="127.0.0.1", description="Host to bind the HTTP server to")
     port: int = Field(default=8943, description="Port to bind the HTTP server to")

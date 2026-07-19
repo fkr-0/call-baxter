@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -7,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from call_baxter.daemon.app import (
     _read_bearer_token,
+    _run_config_reload_loop,
     _unwrap_ingress_body,
     _uvicorn_kwargs,
     create_app,
@@ -208,3 +210,38 @@ def test_daemon_reports_unknown_runtime_contracts_as_bad_requests(
     assert webhook_response.status_code == 400
     assert poller_response.status_code == 400
     assert poll_alias_response.status_code == 400
+
+
+def test_config_reload_loop_reloads_once_after_file_change(tmp_path: Path) -> None:
+    config_path = tmp_path / 'config.yml'
+    config_path.write_text('plugins: []\n', encoding='utf-8')
+
+    class ReloadRuntime:
+        def __init__(self) -> None:
+            self.reloaded = asyncio.Event()
+            self.calls = 0
+
+        def reload(self) -> dict[str, bool]:
+            self.calls += 1
+            self.reloaded.set()
+            return {'reloaded': True}
+
+    async def scenario() -> None:
+        runtime = ReloadRuntime()
+        stop_event = asyncio.Event()
+        task = asyncio.create_task(
+            _run_config_reload_loop(
+                runtime,  # type: ignore[arg-type]
+                config_path=config_path,
+                interval_seconds=0.01,
+                stop_event=stop_event,
+            )
+        )
+        await asyncio.sleep(0.03)
+        config_path.write_text('plugins: []\nschedules: []\n', encoding='utf-8')
+        await asyncio.wait_for(runtime.reloaded.wait(), timeout=1)
+        stop_event.set()
+        await task
+        assert runtime.calls == 1
+
+    asyncio.run(scenario())

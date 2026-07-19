@@ -463,10 +463,18 @@ class CallbackCli(BaseSettings, cli_parse_args=True):
         cli_kebab_case=True,
     )
 
-    config_file: str = Field(description="Path to configuration file")
+    config_file: str = Field(
+        description=(
+            "Path to YAML configuration; string values support ${VAR} and "
+            "${VAR:-default} expansion"
+        )
+    )
     database_url: str | None = Field(default=None, description="Override database URL")
     daemon_url: str | None = Field(
-        default=None, description="Override daemon URL (use HTTP client)"
+        default=None,
+        description=(
+            "Override daemon URL; use http://host:port or http+unix:///path/to/socket"
+        ),
     )
     output: str = Field(default="json", description="Output format")
 

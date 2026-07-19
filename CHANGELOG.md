@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-07-19
+
+### Added
+
+- Added asynchronous webhook acknowledgements with process-local receipt tracking,
+  configurable sync/async ingress modes, and completion/failure diagnostics.
+- Added validated automatic configuration reloads for changed mounted YAML files.
+
+### Fixed
+
+- Moved blocking ingress execution off the ASGI event loop while preserving the
+  synchronous event-publication contract.
+- Added startup warnings for Telegram polling schedules without offset persistence.
+- Corrected absolute `sqlite:///...` database URL handling and rejected ambiguous
+  SQLite URL spellings.
+- Documented YAML environment expansion and UDS-aware CLI health checks.
+
 ## [0.6.1] - 2026-07-18
 
 ### Added
@@ -97,3 +114,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 [0.6.0]: https://github.com/fkr-0/call-baxter/releases/tag/v0.6.0
 
 [0.6.1]: https://github.com/fkr-0/call-baxter/releases/tag/v0.6.1
+[0.7.0]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.0

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,32 @@ from .runtime_rules import RuleEngine
 from .runtime_schedules import ScheduleManager
 from .runtime_state import RuntimeState
 from .store.db import Database
+
+
+_log = logging.getLogger(__name__)
+
+
+def _warn_poller_configuration(config: RuntimeFileConfig) -> None:
+    plugin_configs = {
+        plugin.module: plugin.config
+        for plugin in config.normalized_plugins()
+    }
+    telegram_config = plugin_configs.get('call_baxter.plugins.telegram', {})
+    for schedule in config.schedules:
+        if not schedule.enabled or schedule.poller != 'telegram.updates':
+            continue
+        merged = {**telegram_config, **schedule.config}
+        projection_db = (
+            merged.get('projection_database_url')
+            or merged.get('database_url')
+            or merged.get('tg_database_url')
+        )
+        if merged.get('offset') is None and not projection_db:
+            _log.warning(
+                "Telegram polling schedule %r has neither an explicit offset nor a projection "
+                "database; pending updates will be fetched again on every poll",
+                schedule.name,
+            )
 
 
 class RuntimeApp:
@@ -127,6 +154,7 @@ class RuntimeApp:
 
 
 def build_runtime(config: RuntimeFileConfig, database_url: str | Path, mode: str = 'local') -> RuntimeApp:
+    _warn_poller_configuration(config)
     db = Database(database_url)
     db.init_schema()
     registry = Registry()

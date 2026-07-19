@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Literal
+from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -58,8 +59,21 @@ class AppSettings(BaseSettings):
 
 def resolve_database_path(database_url: str) -> Path:
     raw = database_url.strip()
-    if raw.startswith("sqlite:///"):
-        raw = raw.removeprefix("sqlite:///")
+    if raw.startswith("sqlite:"):
+        if not raw.startswith("sqlite:///"):
+            raise ValueError(
+                "SQLite database URLs must use sqlite:///absolute/path.db or a bare path"
+            )
+        parsed = urlsplit(raw)
+        if parsed.scheme != "sqlite" or parsed.netloc:
+            raise ValueError(
+                "SQLite database URLs must use sqlite:///absolute/path.db or a bare path"
+            )
+        if parsed.query or parsed.fragment or not parsed.path:
+            raise ValueError(
+                "SQLite database URLs cannot contain query/fragment data and must include a path"
+            )
+        raw = unquote(parsed.path)
     return Path(raw).expanduser().resolve()
 
 

@@ -72,9 +72,12 @@ Use `infra/` only for the minimal Call Baxter + Caddy layout. That image does no
 
 ## TGEX replacement release
 
-Release `v0.6.1` ships `call-baxter`, `tg-agent-cli`, and `cb-wordpress-plugin` as one coordinated replacement for the former TGEX/`telegras2` application.
+Release `v0.7.0` ships `call-baxter`, `tg-agent-cli`, and `cb-wordpress-plugin` as one coordinated replacement for the former TGEX/`telegras2` application.
 
-This patch release includes the post-0.6.0 documentation overhaul and four hardening passes: renewable scheduler ownership, atomic Telegram projection visibility, stale-update protection, and tracked WordPress media reconciliation after interrupted publication attempts.
+This minor release adds immediate asynchronous webhook acknowledgement, receipt diagnostics,
+automatic validated config reloads, Telegram offset-persistence warnings, corrected SQLite
+URI handling, and documented UDS health checks. It retains the scheduler, projection, and
+WordPress recovery hardening introduced in the 0.6.x line.
 
 The `call-baxter` package installs compatible `telegras` and `telegras2` launchers. Existing webhook and polling deployments can retain the legacy command names, environment aliases, webhook path, `/healthz`, and `/internal/introspection/*` clients while the process runs the Call Baxter runtime.
 
