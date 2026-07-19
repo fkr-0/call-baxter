@@ -89,6 +89,7 @@ Supported types: `string`, `integer`, `number`, `boolean`, `object`, `array`, `d
 |--------|-----------|-----------|--------|
 | `call_baxter.plugins.system` | `system.heartbeat` | `log.write` | `system.heartbeat` |
 | `call_baxter.plugins.telegram` | `telegram.updates` | `telegram.send_message`, `telegram.answer_callback_query`, `telegram.persist_update` | `telegram.message.new`, … |
+| `call_baxter.plugins.home_control` | — | `home_control.handle_message`, `home_control.handle_callback` | — |
 | `call_baxter.plugins.http_poll` | `http.check` | `http.request` | `http.check.ok`, `http.check.failed` |
 | `call_baxter.plugins.docker_watch` | `docker.containers` | `docker.restart` | `docker.container.up`, `docker.container.down` |
 | `call_baxter.plugins.mqtt` | `mqtt.subscribe` | `mqtt.publish` | `mqtt.message.received` |
@@ -98,3 +99,6 @@ Supported types: `string`, `integer`, `number`, `boolean`, `object`, `array`, `d
 
 See [Sonic Byte plugin](sonic-byte-plugin.md) for secure command configuration,
 sound-design options, and complete rule examples.
+
+See [Home Control plugin](home-control-plugin.md) for the Telegram quick-action
+keyboard, authorization rules, destructive confirmation flow, and deployment wiring.

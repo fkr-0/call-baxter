@@ -125,6 +125,7 @@ nav:
       - Sonic Byte Plugin: call-baxter/sonic-byte-plugin.md
       - Schema: call-baxter/schema.md
       - Telegram Plugin: call-baxter/telegram-plugin.md
+      - Home Control Plugin: call-baxter/home-control-plugin.md
       - TG Interop: call-baxter/tg-interop.md
       - Replace TGEX: call-baxter/tgex-migration.md
       - Deployment: call-baxter/deployment.md

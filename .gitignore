@@ -23,7 +23,7 @@ site/
 *.env
 !*.env.example
 **/.venv/
-.venv-e2e/
+.venv-e2e
 wordpress.env
 
 # Local agent/workspace metadata and private review artifacts

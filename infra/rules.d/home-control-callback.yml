@@ -8,9 +8,15 @@ actions:
     args:
       callback_query_id: "{{ event.attrs.callback_query_id }}"
       data: "{{ event.attrs.data }}"
+      chat_id: "{{ event.attrs.chat_id }}"
       from_user_id: "{{ event.attrs.from_user_id }}"
     on_success:
       - kind: telegram.answer_callback_query
         args:
           callback_query_id: "{{ event.attrs.callback_query_id }}"
           text: "{{ result.outputs.text }}"
+      - kind: telegram.send_message
+        args:
+          chat_id: "{{ result.outputs.chat_id }}"
+          text: "{{ result.outputs.text }}"
+          reply_markup: "{{ result.outputs.reply_markup }}"

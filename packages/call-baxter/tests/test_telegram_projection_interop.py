@@ -174,6 +174,7 @@ def test_telegram_plugin_closes_temporary_api_clients(tmp_path: Path) -> None:
             chat_id: int,
             text: str,
             reply_to_message_id: int | None = None,
+            reply_markup: dict | str | None = None,
         ) -> dict[str, object]:
             return {'message_id': 1, 'chat': {'id': chat_id}, 'text': text}
 

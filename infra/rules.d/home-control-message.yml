@@ -3,6 +3,8 @@ enabled: true
 match:
   source: telegram
   kind: telegram.message.new
+  attrs:
+    from_is_bot: false
 actions:
   - kind: home_control.handle_message
     args:
@@ -14,3 +16,4 @@ actions:
         args:
           chat_id: "{{ result.outputs.chat_id }}"
           text: "{{ result.outputs.text }}"
+          reply_markup: "{{ result.outputs.reply_markup }}"

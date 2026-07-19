@@ -43,6 +43,7 @@ It carries:
 - `callback_query_id`
 - `callback_ref`
 - callback `data`
+- optional `from_user_id`
 - the raw update payload
 - optional originating `chat_ref` / `message_ref`
 
@@ -51,6 +52,29 @@ That makes it the event to match when you want to:
 - answer the callback query
 - branch on button payload data
 - correlate the button press with the message that contained the inline keyboard
+
+Message events also expose optional `from_is_bot`. This is useful when a callback
+update includes the original bot-authored message and a rule must avoid recursively
+processing that synthetic parent message.
+
+## Inline keyboards
+
+`telegram.send_message` accepts an optional structured `reply_markup` object. For
+example:
+
+```yaml
+- kind: telegram.send_message
+  args:
+    chat_id: "{{ event.attrs.chat_id }}"
+    text: Choose an action
+    reply_markup:
+      inline_keyboard:
+        - - text: Status
+            callback_data: cmd:status
+```
+
+The Telegram API client also accepts a JSON string for compatibility, validates that
+it decodes to an object, and sends it as a JSON object in the Bot API request.
 
 ## What can move into `call-baxter`
 

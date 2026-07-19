@@ -8,6 +8,7 @@ It contains:
 - `docker-compose.yml`: runs Call Baxter and Caddy;
 - `deploy/Caddyfile`: exposes a narrow Telegram webhook path to the internal Unix socket;
 - `deploy/call-baxter.yml`: configures the Telegram plugin, projection database, and optional polling schedule;
+- `deploy/home-control.yml`: configures the allowlisted Home Control plugin, Telegram polling, and confirmation storage;
 - `.env`: supplies the bot token, public domain, webhook secret, and polling settings.
 
 ## Scope boundary
@@ -41,3 +42,20 @@ docker compose up -d --build
 ```
 
 The runtime binds to `./run/cb.sock`; Caddy is the only service publishing ports `80` and `443`.
+
+## Home Control deployment
+
+Use `deploy/home-control.yml` when the bot should expose the narrow `/status`,
+lights, configured-scene, restart, and router-reboot command set. Configure:
+
+```text
+HOME_CONTROL_ALLOWED_USER_IDS
+HOME_CONTROL_ALLOWED_CHAT_IDS
+HOME_CONTROL_GATEWAY_URL
+HOME_CONTROL_GATEWAY_TOKEN
+HOME_CONTROL_AVAILABLE_SCENES
+```
+
+The accompanying `infra/rules.d/home-control-*.yml` rules return Telegram inline
+keyboards and revalidate authorization on callback presses. Destructive operations
+remain user-bound, expiring, single-use confirmations.

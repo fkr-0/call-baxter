@@ -27,7 +27,9 @@ class ContextSpec(BaseModel):
             if not _matches_type(payload[field.name], field.type):
                 errors.append(f'invalid type for field {field.name}: expected {field.type}')
         for field in self.optional:
-            if field.name in payload and not _matches_type(payload[field.name], field.type):
+            if field.name not in payload or payload[field.name] is None:
+                continue
+            if not _matches_type(payload[field.name], field.type):
                 errors.append(f'invalid type for field {field.name}: expected {field.type}')
         return errors
 

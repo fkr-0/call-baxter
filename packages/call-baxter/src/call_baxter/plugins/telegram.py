@@ -76,6 +76,7 @@ def _event_definitions() -> list[EventDefinition]:
                     ContextFieldSpec(name='raw_update', type='object', description='Original update payload'),
                 ],
                 optional=[
+                    ContextFieldSpec(name='from_user_id', type='integer', description='Callback user id'),
                     ContextFieldSpec(name='chat_id', type='integer', description='Origin chat id'),
                     ContextFieldSpec(name='chat_ref', type='string', description='Origin chat ref'),
                     ContextFieldSpec(name='message_id', type='integer', description='Origin message id'),
@@ -138,6 +139,7 @@ def _same_as_message() -> ContextSpec:
         optional=[
             ContextFieldSpec(name='caption', type='string', description='Message caption'),
             ContextFieldSpec(name='from_user_id', type='integer', description='Sender user id'),
+            ContextFieldSpec(name='from_is_bot', type='boolean', description='Whether sender is a bot'),
             ContextFieldSpec(name='chat_type', type='string', description='Telegram chat type'),
         ],
     )
@@ -152,7 +154,10 @@ def _send_message_definition() -> ActionDefinition:
                 ContextFieldSpec(name='chat_id', type='integer', description='Target chat id'),
                 ContextFieldSpec(name='text', type='string', description='Message text'),
             ],
-            optional=[ContextFieldSpec(name='reply_to_message_id', type='integer', description='Optional reply target')],
+            optional=[
+                ContextFieldSpec(name='reply_to_message_id', type='integer', description='Optional reply target'),
+                ContextFieldSpec(name='reply_markup', type='object', description='InlineKeyboardMarkup or ReplyKeyboardMarkup object'),
+            ],
         ),
     )
 
@@ -278,6 +283,7 @@ def _make_send_message_executor(config: dict[str, Any]):
                 int(action.args['chat_id']),
                 str(action.args['text']),
                 reply_to_message_id=int(action.args['reply_to_message_id']) if action.args.get('reply_to_message_id') is not None else None,
+                reply_markup=action.args.get('reply_markup'),
             )
             return ActionResult(ok=True, code='telegram.send_message', outputs={'payload': result})
         finally:

@@ -91,23 +91,30 @@ def build_cb_events(update: dict[str, Any], *, source: str = 'telegram') -> list
         cbq = update['callback_query']
         message = cbq.get('message') if isinstance(cbq.get('message'), dict) else None
         chat = message.get('chat', {}) if message else {}
+        cbq_from = cbq.get('from', {})
         subject_ref = make_callback_ref(str(cbq.get('id', '')))
+        attrs: dict[str, Any] = {
+            'callback_query_id': str(cbq.get('id', '')),
+            'callback_ref': subject_ref,
+            'data': str(cbq.get('data', '')),
+            'raw_update': update,
+        }
+        if cbq_from.get('id') is not None:
+            attrs['from_user_id'] = int(cbq_from['id'])
+        if chat.get('id') is not None:
+            attrs['chat_id'] = int(chat['id'])
+            attrs['chat_ref'] = make_chat_ref(chat['id'])
+        if message and message.get('message_id') is not None:
+            attrs['message_id'] = int(message['message_id'])
+            if chat.get('id') is not None:
+                attrs['message_ref'] = make_message_ref(chat['id'], message['message_id'])
         events.append(
             {
                 'source': source,
                 'kind': 'telegram.callback_query.new',
                 'subject_ref': subject_ref,
                 'occurred_at': datetime.now(timezone.utc),
-                'attrs': {
-                    'callback_query_id': str(cbq.get('id', '')),
-                    'callback_ref': subject_ref,
-                    'data': str(cbq.get('data', '')),
-                    'chat_id': int(chat.get('id', 0)) if chat.get('id') is not None else None,
-                    'chat_ref': make_chat_ref(chat.get('id', 0)) if chat.get('id') is not None else None,
-                    'message_id': int(message.get('message_id', 0)) if message and message.get('message_id') is not None else None,
-                    'message_ref': make_message_ref(chat.get('id', 0), message.get('message_id', 0)) if message and chat.get('id') is not None else None,
-                    'raw_update': update,
-                },
+                'attrs': attrs,
             }
         )
         if message is not None:
@@ -157,6 +164,8 @@ def _message_attrs(update: dict[str, Any], message: dict[str, Any], chat: dict[s
     sender_id = sender.get('id')
     if sender_id is not None:
         attrs['from_user_id'] = int(sender_id)
+    if sender.get('is_bot') is not None:
+        attrs['from_is_bot'] = bool(sender['is_bot'])
     return attrs
 
 

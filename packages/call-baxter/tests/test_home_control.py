@@ -1,11 +1,18 @@
 import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
+import pytest
+
+from call_baxter.models import ActionInvocation
 from call_baxter.plugins.home_control import (
+    _ACTION_INSTANCE_KEY,
     ConfirmationStore,
     HomeControlAction,
     parse_command,
+    register,
 )
+from call_baxter.registry import Registry
 
 
 class TestParseCommand:
@@ -28,6 +35,9 @@ class TestParseCommand:
         assert parse_command("/scene foo bar") is None
         assert parse_command("/scene ") is None
 
+    def test_scene_rejects_callback_data_over_telegram_limit(self):
+        assert parse_command(f"/scene {'a' * 55}") is None
+
     def test_restart_ha(self):
         assert parse_command("/restart-ha") == "restart_ha"
 
@@ -47,6 +57,9 @@ class TestConfirmationStore:
     def setup_method(self):
         self.store = ConfirmationStore(":memory:", ttl_seconds=5)
 
+    def teardown_method(self):
+        self.store.close()
+
     def test_create_and_consume(self):
         token = self.store.create(user_id=123, operation="restart_ha")
         assert token is not None
@@ -58,15 +71,32 @@ class TestConfirmationStore:
         self.store.consume(token, user_id=123)
         assert self.store.consume(token, user_id=123) is None
 
+    def test_concurrent_consumption_is_thread_safe_and_single_use(self):
+        token = self.store.create(user_id=123, operation="restart_ha")
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            results = list(
+                executor.map(
+                    lambda _index: self.store.consume(token, user_id=123),
+                    range(4),
+                )
+            )
+
+        assert results.count("restart_ha") == 1
+        assert results.count(None) == 3
+
     def test_rejects_wrong_user(self):
         token = self.store.create(user_id=123, operation="restart_ha")
         assert self.store.consume(token, user_id=456) is None
 
     def test_expires(self):
         store = ConfirmationStore(":memory:", ttl_seconds=0)
-        token = store.create(user_id=123, operation="reboot_router")
-        time.sleep(0.01)
-        assert store.consume(token, user_id=123) is None
+        try:
+            token = store.create(user_id=123, operation="reboot_router")
+            time.sleep(0.01)
+            assert store.consume(token, user_id=123) is None
+        finally:
+            store.close()
 
     def test_replay_rejected(self):
         token = self.store.create(user_id=123, operation="restart_ha")
@@ -85,6 +115,9 @@ class TestHomeControlAction:
             confirmation_ttl=120,
             available_scenes=["evening", "bright"],
         )
+
+    def teardown_method(self):
+        self.action.close()
 
     def test_rejects_unauthorized_user(self):
         reply = self.action.handle_message(user_id=999, chat_id=500, text="/status")
@@ -108,12 +141,14 @@ class TestHomeControlAction:
         reply = self.action.handle_message(user_id=100, chat_id=500, text="/foo")
         assert reply is not None
         assert "available" in reply["text"].lower() or "/status" in reply["text"]
+        assert reply["inline_keyboard"][0][0]["callback_data"] == "cmd:lights_on"
 
     def test_lights_calls_gateway(self):
         with patch.object(self.action, "_call_gateway", return_value={"ok": True, "operation": "lights_off", "message": "accepted"}) as mock_gw:
             reply = self.action.handle_message(user_id=100, chat_id=500, text="/lights off")
         mock_gw.assert_called_once_with("lights_off")
         assert "accepted" in reply["text"].lower() or "lights_off" in reply["text"].lower()
+        assert reply["inline_keyboard"][0][2]["callback_data"] == "cmd:status"
 
     def test_scene_rejects_unconfigured(self):
         reply = self.action.handle_message(user_id=100, chat_id=500, text="/scene unknown")
@@ -134,24 +169,177 @@ class TestHomeControlAction:
         reply = self.action.handle_message(user_id=100, chat_id=500, text="/restart-ha")
         token = reply["inline_keyboard"][0][0]["callback_data"]
         with patch.object(self.action, "_call_gateway", return_value={"ok": True, "operation": "restart_ha", "message": "accepted"}) as mock_gw:
-            cb_reply = self.action.handle_callback(user_id=100, callback_data=token)
+            cb_reply = self.action.handle_callback(
+                user_id=100,
+                chat_id=500,
+                callback_data=token,
+            )
         mock_gw.assert_called_once_with("restart_ha")
         assert cb_reply is not None
         assert "accepted" in cb_reply["text"].lower() or "restart" in cb_reply["text"].lower()
+        assert "inline_keyboard" in cb_reply
 
     def test_callback_rejects_wrong_user(self):
         reply = self.action.handle_message(user_id=100, chat_id=500, text="/restart-ha")
         token = reply["inline_keyboard"][0][0]["callback_data"]
-        cb_reply = self.action.handle_callback(user_id=200, callback_data=token)
+        cb_reply = self.action.handle_callback(
+            user_id=200,
+            chat_id=500,
+            callback_data=token,
+        )
         assert "denied" in cb_reply["text"].lower() or "expired" in cb_reply["text"].lower()
 
     def test_callback_cancel(self):
         reply = self.action.handle_message(user_id=100, chat_id=500, text="/reboot-router")
         cancel_data = reply["inline_keyboard"][0][1]["callback_data"]
-        cb_reply = self.action.handle_callback(user_id=100, callback_data=cancel_data)
+        cb_reply = self.action.handle_callback(
+            user_id=100,
+            chat_id=500,
+            callback_data=cancel_data,
+        )
         assert "cancel" in cb_reply["text"].lower()
+
+        replay = self.action.handle_callback(
+            user_id=100,
+            chat_id=500,
+            callback_data=cancel_data.removeprefix("cancel:"),
+        )
+        assert "expired" in replay["text"].lower() or "denied" in replay["text"].lower()
+
+    def test_callback_rejects_unauthorized_quick_action(self):
+        with patch.object(self.action, "_call_gateway") as mock_gateway:
+            reply = self.action.handle_callback(
+                user_id=999,
+                chat_id=500,
+                callback_data="cmd:lights_on",
+            )
+
+        mock_gateway.assert_not_called()
+        assert "denied" in reply["text"].lower()
+
+    def test_callback_accepts_allowed_chat_quick_action(self):
+        with patch.object(
+            self.action,
+            "_call_gateway",
+            return_value={"ok": True, "operation": "lights_on", "message": "accepted"},
+        ) as mock_gateway:
+            reply = self.action.handle_callback(
+                user_id=999,
+                chat_id=-1001,
+                callback_data="cmd:lights_on",
+            )
+
+        mock_gateway.assert_called_once_with("lights_on")
+        assert "accepted" in reply["text"].lower()
+        assert "inline_keyboard" in reply
+
+    def test_callback_rejects_forged_operation_before_gateway(self):
+        with patch.object(self.action, "_call_gateway") as mock_gateway:
+            reply = self.action.handle_callback(
+                user_id=100,
+                chat_id=500,
+                callback_data="cmd:service:arbitrary",
+            )
+
+        mock_gateway.assert_not_called()
+        assert "unsupported" in reply["text"].lower()
+
+    def test_callback_scene_button_uses_configured_scene(self):
+        with patch.object(
+            self.action,
+            "_call_gateway",
+            return_value={"ok": True, "operation": "scene:evening", "message": "accepted"},
+        ) as mock_gateway:
+            reply = self.action.handle_callback(
+                user_id=100,
+                chat_id=500,
+                callback_data="cmd:scene:evening",
+            )
+
+        mock_gateway.assert_called_once_with("scene:evening")
+        assert "accepted" in reply["text"].lower()
+
+    def test_invalid_configured_scene_is_rejected(self):
+        with pytest.raises(ValueError, match="invalid home-control scene"):
+            HomeControlAction(
+                allowed_user_ids={100},
+                allowed_chat_ids=set(),
+                gateway_url="http://gateway.test",
+                gateway_token="secret",
+                confirmation_db=":memory:",
+                available_scenes=["not valid"],
+            )
 
     def test_gateway_failure_returns_error(self):
         with patch.object(self.action, "_call_gateway", side_effect=Exception("connection refused")):
             reply = self.action.handle_message(user_id=100, chat_id=500, text="/lights on")
         assert "error" in reply["text"].lower() or "unavailable" in reply["text"].lower()
+
+
+def test_register_requires_gateway_configuration() -> None:
+    with pytest.raises(ValueError, match="gateway_url, gateway_token"):
+        register(Registry(), {})
+
+
+def test_registered_actions_keep_config_isolated_and_emit_markup(tmp_path) -> None:
+    registry_a = Registry()
+    registry_b = Registry()
+    register(
+        registry_a,
+        {
+            "allowed_user_ids": "100",
+            "gateway_url": "http://gateway-a.test",
+            "gateway_token": "a",
+            "confirmation_db": str(tmp_path / "a.db"),
+            "available_scenes": "evening",
+        },
+    )
+    register(
+        registry_b,
+        {
+            "allowed_user_ids": "200",
+            "gateway_url": "http://gateway-b.test",
+            "gateway_token": "b",
+            "confirmation_db": str(tmp_path / "b.db"),
+        },
+    )
+    executor_a = registry_a.action_executors["home_control.handle_callback"]
+    executor_b = registry_b.action_executors["home_control.handle_callback"]
+
+    try:
+        with patch.object(
+            HomeControlAction,
+            "_call_gateway",
+            return_value={"ok": True, "message": "accepted"},
+        ):
+            allowed = executor_a(
+                ActionInvocation(
+                    kind="home_control.handle_callback",
+                    args={
+                        "callback_query_id": "cb-a",
+                        "data": "cmd:status",
+                        "chat_id": 500,
+                        "from_user_id": 100,
+                    },
+                ),
+                object(),
+            )
+            denied = executor_b(
+                ActionInvocation(
+                    kind="home_control.handle_callback",
+                    args={
+                        "callback_query_id": "cb-b",
+                        "data": "cmd:status",
+                        "chat_id": 500,
+                        "from_user_id": 100,
+                    },
+                ),
+                object(),
+            )
+
+        assert allowed.outputs["reply_markup"]["inline_keyboard"]
+        assert "denied" in denied.outputs["text"].lower()
+    finally:
+        for executor in (executor_a, executor_b):
+            plugin_config = executor.args[0]
+            plugin_config[_ACTION_INSTANCE_KEY].close()

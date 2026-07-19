@@ -85,3 +85,10 @@ def test_render_payload_preserves_exact_none_values() -> None:
 
     assert render_payload('{{ event.attrs.optional }}', event) is None
     assert render_payload('{{ result.outputs.optional }}', event, result) is None
+
+
+def test_render_payload_maps_missing_exact_optional_values_to_none() -> None:
+    result = ActionResult(ok=True, outputs={})
+
+    assert render_payload('{{ event.attrs.missing }}', _event()) is None
+    assert render_payload('{{ result.outputs.missing }}', _event(), result) is None

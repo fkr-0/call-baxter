@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from threading import RLock
 import time
 import uuid
 from typing import Any
@@ -16,6 +17,17 @@ from ..registry import Registry
 plugin = PluginBuilder("home_control")
 
 DESTRUCTIVE_OPS = frozenset({"restart_ha", "reboot_router"})
+DIRECT_OPS = frozenset({"status", "lights_on", "lights_off"})
+_ACTION_INSTANCE_KEY = "_home_control_action_instance"
+
+
+def _valid_scene_name(scene: str) -> bool:
+    callback_data = f"cmd:scene:{scene}"
+    return (
+        bool(scene)
+        and all(character.isalnum() or character in "_-" for character in scene)
+        and len(callback_data.encode("utf-8")) <= 64
+    )
 
 
 def parse_command(text: str) -> str | None:
@@ -32,7 +44,7 @@ def parse_command(text: str) -> str | None:
     prefix = "/scene "
     if normalized.startswith(prefix):
         scene = normalized[len(prefix):]
-        if scene and all(c.isalnum() or c in "_-" for c in scene):
+        if _valid_scene_name(scene):
             return f"scene:{scene}"
     return None
 
@@ -40,7 +52,9 @@ def parse_command(text: str) -> str | None:
 class ConfirmationStore:
     def __init__(self, db_path: str, *, ttl_seconds: int = 120) -> None:
         self._ttl = ttl_seconds
-        self._conn = sqlite3.connect(db_path)
+        self._lock = RLock()
+        self._closed = False
+        self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.execute(
             "CREATE TABLE IF NOT EXISTS confirmations "
             "(token TEXT PRIMARY KEY, user_id INTEGER, operation TEXT, created_at REAL, consumed INTEGER DEFAULT 0)"
@@ -49,26 +63,48 @@ class ConfirmationStore:
 
     def create(self, *, user_id: int, operation: str) -> str:
         token = f"hc:{uuid.uuid4().hex[:16]}"
-        self._conn.execute(
-            "INSERT INTO confirmations (token, user_id, operation, created_at) VALUES (?, ?, ?, ?)",
-            (token, user_id, operation, time.time()),
-        )
-        self._conn.commit()
+        now = time.time()
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM confirmations WHERE consumed = 1 OR created_at < ?",
+                (now - self._ttl,),
+            )
+            self._conn.execute(
+                "INSERT INTO confirmations (token, user_id, operation, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (token, user_id, operation, now),
+            )
+            self._conn.commit()
         return token
 
     def consume(self, token: str, *, user_id: int) -> str | None:
-        row = self._conn.execute(
-            "SELECT operation, user_id, created_at, consumed FROM confirmations WHERE token = ?",
-            (token,),
-        ).fetchone()
-        if row is None:
-            return None
-        operation, stored_user_id, created_at, consumed = row
-        if consumed or stored_user_id != user_id or (time.time() - created_at) > self._ttl:
-            return None
-        self._conn.execute("UPDATE confirmations SET consumed = 1 WHERE token = ?", (token,))
-        self._conn.commit()
-        return operation
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT operation, user_id, created_at, consumed "
+                "FROM confirmations WHERE token = ?",
+                (token,),
+            ).fetchone()
+            if row is None:
+                return None
+            operation, stored_user_id, created_at, consumed = row
+            if consumed or stored_user_id != user_id or (time.time() - created_at) > self._ttl:
+                return None
+            self._conn.execute("UPDATE confirmations SET consumed = 1 WHERE token = ?", (token,))
+            self._conn.commit()
+            return str(operation)
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._conn.close()
+            self._closed = True
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
 
 
 class HomeControlAction:
@@ -87,8 +123,14 @@ class HomeControlAction:
         self.allowed_chat_ids = allowed_chat_ids
         self.gateway_url = gateway_url.rstrip("/")
         self.gateway_token = gateway_token
+        scenes = list(dict.fromkeys(available_scenes or []))
+        invalid_scenes = [scene for scene in scenes if not _valid_scene_name(scene)]
+        if invalid_scenes:
+            raise ValueError(
+                "invalid home-control scene names: " + ", ".join(invalid_scenes)
+            )
+        self.available_scenes = scenes
         self.confirmations = ConfirmationStore(confirmation_db, ttl_seconds=confirmation_ttl)
-        self.available_scenes = available_scenes or []
 
     def handle_message(self, *, user_id: int, chat_id: int, text: str) -> dict[str, Any]:
         if not self._is_authorized(user_id, chat_id):
@@ -96,34 +138,103 @@ class HomeControlAction:
 
         operation = parse_command(text)
         if operation is None:
-            return {"text": self._help_text()}
+            return self._with_quick_actions({"text": self._help_text()})
 
         if operation.startswith("scene:"):
             scene_key = operation.removeprefix("scene:")
             if scene_key not in self.available_scenes:
-                return {"text": f"Unknown scene. Available: {', '.join(self.available_scenes)}"}
+                return self._with_quick_actions(
+                    {"text": f"Unknown scene. Available: {', '.join(self.available_scenes)}"}
+                )
 
         if operation in DESTRUCTIVE_OPS:
             token = self.confirmations.create(user_id=user_id, operation=operation)
             return {
                 "text": f"Confirm {operation.replace('_', ' ')}?",
                 "inline_keyboard": [[
-                    {"text": "Confirm", "callback_data": token},
-                    {"text": "Cancel", "callback_data": f"cancel:{token}"},
+                    {"text": "✅ Confirm", "callback_data": token},
+                    {"text": "❌ Cancel", "callback_data": f"cancel:{token}"},
                 ]],
             }
 
-        return self._execute(operation)
+        return self._with_quick_actions(self._execute(operation))
 
-    def handle_callback(self, *, user_id: int, callback_data: str) -> dict[str, Any]:
+    def handle_callback(
+        self,
+        *,
+        user_id: int,
+        chat_id: int,
+        callback_data: str,
+    ) -> dict[str, Any]:
+        if not self._is_authorized(user_id, chat_id):
+            return {"text": "Access denied."}
+
         if callback_data.startswith("cancel:"):
-            return {"text": "Cancelled."}
+            token = callback_data.removeprefix("cancel:")
+            if self.confirmations.consume(token, user_id=user_id) is None:
+                return self._with_quick_actions(
+                    {"text": "Confirmation expired or denied."}
+                )
+            return self._with_quick_actions({"text": "Cancelled."})
 
-        operation = self.confirmations.consume(callback_data, user_id=user_id)
-        if operation is None:
-            return {"text": "Confirmation expired or denied."}
+        if callback_data.startswith("cmd:"):
+            operation = callback_data.removeprefix("cmd:")
+            if not self._is_allowed_operation(operation):
+                return self._with_quick_actions(
+                    {"text": "Unsupported home-control action."}
+                )
+            if operation in DESTRUCTIVE_OPS:
+                token = self.confirmations.create(user_id=user_id, operation=operation)
+                return {
+                    "text": f"Confirm {operation.replace('_', ' ')}?",
+                    "inline_keyboard": [[
+                        {"text": "✅ Confirm", "callback_data": token},
+                        {"text": "❌ Cancel", "callback_data": f"cancel:{token}"},
+                    ]],
+                }
+            return self._with_quick_actions(self._execute(operation))
 
-        return self._execute(operation)
+        if not callback_data.startswith("hc:"):
+            return self._with_quick_actions(
+                {"text": "Unsupported home-control action."}
+            )
+
+        confirmed_operation = self.confirmations.consume(callback_data, user_id=user_id)
+        if confirmed_operation is None:
+            return self._with_quick_actions(
+                {"text": "Confirmation expired or denied."}
+            )
+
+        return self._with_quick_actions(self._execute(confirmed_operation))
+
+    def close(self) -> None:
+        self.confirmations.close()
+
+    def _is_allowed_operation(self, operation: str) -> bool:
+        if operation in DIRECT_OPS or operation in DESTRUCTIVE_OPS:
+            return True
+        if operation.startswith("scene:"):
+            return operation.removeprefix("scene:") in self.available_scenes
+        return False
+
+    def _with_quick_actions(self, reply: dict[str, Any]) -> dict[str, Any]:
+        reply["inline_keyboard"] = self._quick_actions_keyboard()
+        return reply
+
+    def _quick_actions_keyboard(self) -> list[list[dict[str, str]]]:
+        rows = [[
+            {"text": "💡 On", "callback_data": "cmd:lights_on"},
+            {"text": "🌙 Off", "callback_data": "cmd:lights_off"},
+            {"text": "📊 Status", "callback_data": "cmd:status"},
+        ]]
+        if self.available_scenes:
+            rows.append(
+                [
+                    {"text": f"🎬 {scene}", "callback_data": f"cmd:scene:{scene}"}
+                    for scene in self.available_scenes[:4]
+                ]
+            )
+        return rows
 
     def _execute(self, operation: str) -> dict[str, Any]:
         try:
@@ -165,22 +276,42 @@ class HomeControlAction:
         return "\n".join(lines)
 
 
-_action_instance: HomeControlAction | None = None
+def _build_action(config: dict[str, Any]) -> HomeControlAction:
+    return HomeControlAction(
+        allowed_user_ids={
+            int(value)
+            for value in str(config.get("allowed_user_ids", "")).split(",")
+            if value.strip()
+        },
+        allowed_chat_ids={
+            int(value)
+            for value in str(config.get("allowed_chat_ids", "")).split(",")
+            if value.strip()
+        },
+        gateway_url=str(config["gateway_url"]),
+        gateway_token=str(config["gateway_token"]),
+        confirmation_db=str(config.get("confirmation_db", "/srv/data/home-control.db")),
+        confirmation_ttl=int(config.get("confirmation_ttl", 120)),
+        available_scenes=[
+            scene.strip()
+            for scene in str(config.get("available_scenes", "")).split(",")
+            if scene.strip()
+        ],
+    )
 
 
-def _get_action(config: dict[str, Any]) -> HomeControlAction:
-    global _action_instance
-    if _action_instance is None:
-        _action_instance = HomeControlAction(
-            allowed_user_ids=set(int(x) for x in str(config.get("allowed_user_ids", "")).split(",") if x.strip()),
-            allowed_chat_ids=set(int(x) for x in str(config.get("allowed_chat_ids", "")).split(",") if x.strip()),
-            gateway_url=str(config["gateway_url"]),
-            gateway_token=str(config["gateway_token"]),
-            confirmation_db=str(config.get("confirmation_db", "/srv/data/home-control.db")),
-            confirmation_ttl=int(config.get("confirmation_ttl", 120)),
-            available_scenes=[s.strip() for s in str(config.get("available_scenes", "")).split(",") if s.strip()],
-        )
-    return _action_instance
+def _configured_action(plugin_config: dict[str, Any]) -> HomeControlAction:
+    action = plugin_config.get(_ACTION_INSTANCE_KEY)
+    if not isinstance(action, HomeControlAction):
+        raise RuntimeError("home-control plugin was not initialized")
+    return action
+
+
+def _reply_markup(reply: dict[str, Any]) -> dict[str, Any] | None:
+    keyboard = reply.get("inline_keyboard")
+    if not isinstance(keyboard, list):
+        return None
+    return {"inline_keyboard": keyboard}
 
 
 @plugin.action(
@@ -188,33 +319,65 @@ def _get_action(config: dict[str, Any]) -> HomeControlAction:
     description="Process a Telegram message through the home-control allowlist",
     expects={"chat_id": "integer", "text": "string", "from_user_id?": "integer"},
 )
-def handle_message_action(action: ActionInvocation, _runtime: object) -> ActionResult:
-    act = _get_action(action.args.get("_config", {}))
+def handle_message_action(
+    plugin_config: dict[str, Any],
+    action: ActionInvocation,
+    _runtime: object,
+) -> ActionResult:
+    act = _configured_action(plugin_config)
     user_id = int(action.args.get("from_user_id", 0))
     chat_id = int(action.args["chat_id"])
     text = str(action.args["text"])
     reply = act.handle_message(user_id=user_id, chat_id=chat_id, text=text)
-    outputs: dict[str, Any] = {"chat_id": chat_id, "text": reply["text"]}
-    if "inline_keyboard" in reply:
-        outputs["reply_markup"] = json.dumps({"inline_keyboard": reply["inline_keyboard"]})
+    outputs: dict[str, Any] = {
+        "chat_id": chat_id,
+        "text": reply["text"],
+        "reply_markup": _reply_markup(reply),
+    }
     return ActionResult(ok=True, code="home_control.reply", outputs=outputs)
 
 
 @plugin.action(
     "home_control.handle_callback",
     description="Process a Telegram callback query through the home-control confirmation flow",
-    expects={"callback_query_id": "string", "data": "string", "from_user_id?": "integer"},
+    expects={
+        "callback_query_id": "string",
+        "data": "string",
+        "chat_id": "integer",
+        "from_user_id?": "integer",
+    },
 )
-def handle_callback_action(action: ActionInvocation, _runtime: object) -> ActionResult:
-    act = _get_action(action.args.get("_config", {}))
+def handle_callback_action(
+    plugin_config: dict[str, Any],
+    action: ActionInvocation,
+    _runtime: object,
+) -> ActionResult:
+    act = _configured_action(plugin_config)
     user_id = int(action.args.get("from_user_id", 0))
+    chat_id = int(action.args["chat_id"])
     callback_data = str(action.args["data"])
-    reply = act.handle_callback(user_id=user_id, callback_data=callback_data)
-    return ActionResult(ok=True, code="home_control.callback_reply", outputs={"text": reply["text"]})
+    reply = act.handle_callback(
+        user_id=user_id,
+        chat_id=chat_id,
+        callback_data=callback_data,
+    )
+    return ActionResult(
+        ok=True,
+        code="home_control.callback_reply",
+        outputs={
+            "chat_id": chat_id,
+            "text": reply["text"],
+            "reply_markup": _reply_markup(reply),
+        },
+    )
 
 
 def register(registry: Registry, config: dict[str, Any] | None = None) -> None:
-    cfg = config or {}
-    if cfg.get("gateway_url") and cfg.get("gateway_token"):
-        _get_action(cfg)
-    plugin.register_all(registry, config)
+    cfg = dict(config or {})
+    missing = [key for key in ("gateway_url", "gateway_token") if not cfg.get(key)]
+    if missing:
+        raise ValueError(
+            "home-control plugin requires configuration fields: " + ", ".join(missing)
+        )
+    cfg[_ACTION_INSTANCE_KEY] = _build_action(cfg)
+    plugin.register_all(registry, cfg)

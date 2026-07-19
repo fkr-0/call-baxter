@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -117,11 +118,26 @@ class TelegramBotApi:
         return self._expect_list("getUpdates", result)
 
     def send_message(
-        self, chat_id: int, text: str, reply_to_message_id: int | None = None
+        self,
+        chat_id: int,
+        text: str,
+        reply_to_message_id: int | None = None,
+        reply_markup: dict[str, Any] | str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
         if reply_to_message_id is not None:
             payload["reply_parameters"] = {"message_id": reply_to_message_id}
+        if reply_markup is not None:
+            if isinstance(reply_markup, str):
+                try:
+                    parsed_markup = json.loads(reply_markup)
+                except json.JSONDecodeError as exc:
+                    raise ValueError("reply_markup must be valid JSON") from exc
+                if not isinstance(parsed_markup, dict):
+                    raise ValueError("reply_markup JSON must decode to an object")
+                payload["reply_markup"] = parsed_markup
+            else:
+                payload["reply_markup"] = reply_markup
         result = self._call("sendMessage", payload)
         return self._expect_dict("sendMessage", result)
 

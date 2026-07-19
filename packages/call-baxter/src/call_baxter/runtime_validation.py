@@ -31,6 +31,8 @@ def validate_payload(context_spec: Any, payload: dict[str, Any]) -> list[str]:
         type_name = _field_attr(field_spec, 'type')
         if not isinstance(name, str) or name not in payload:
             continue
+        if payload[name] is None:
+            continue
         if isinstance(type_name, str) and not _matches_declared_type(payload[name], type_name):
             errors.append(f'invalid type for field {name}: expected {type_name}')
     return errors

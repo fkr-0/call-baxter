@@ -1,0 +1,116 @@
+# Home Control plugin
+
+`call_baxter.plugins.home_control` turns normalized Telegram messages and callback
+queries into a small, explicitly allowlisted home-control surface. It is intended
+for a private bot that calls a narrow gateway, not for forwarding arbitrary Home
+Assistant service names or shell commands.
+
+## Configuration
+
+```yaml
+plugins:
+  - module: call_baxter.plugins.telegram
+    config:
+      bot_token: ${TGCLI_BOT_TOKEN}
+      event_source: telegram
+  - module: call_baxter.plugins.home_control
+    config:
+      allowed_user_ids: ${HOME_CONTROL_ALLOWED_USER_IDS}
+      allowed_chat_ids: ${HOME_CONTROL_ALLOWED_CHAT_IDS:-}
+      gateway_url: ${HOME_CONTROL_GATEWAY_URL}
+      gateway_token: ${HOME_CONTROL_GATEWAY_TOKEN}
+      confirmation_db: /srv/data/home-control.db
+      confirmation_ttl: ${HOME_CONTROL_CONFIRMATION_TTL:-120}
+      available_scenes: ${HOME_CONTROL_AVAILABLE_SCENES:-evening,bright}
+```
+
+`gateway_url` and `gateway_token` are required. A request is authorized when either
+its Telegram user ID or its chat ID is allowlisted. The same authorization check is
+performed again for every callback-button press.
+
+## Commands and quick actions
+
+The plugin accepts only these command forms:
+
+```text
+/status
+/lights on
+/lights off
+/scene <configured-scene>
+/restart-ha
+/reboot-router
+```
+
+Normal responses and the help response carry an inline keyboard for lights on,
+lights off, status, and up to four configured scenes. Button callback data is
+validated against the same operation allowlist as text commands. Forged `cmd:*`
+payloads cannot reach the gateway.
+
+Scene names may contain letters, numbers, `_`, and `-`. They must also fit inside
+Telegram's 64-byte `callback_data` limit after the `cmd:scene:` prefix is added.
+
+## Destructive confirmations
+
+`restart_ha` and `reboot_router` never execute directly. They create a confirmation
+record with these properties:
+
+- bound to the requesting Telegram user;
+- expires after `confirmation_ttl` seconds;
+- consumed atomically and usable only once;
+- cancelled confirmations are consumed and cannot later be replayed.
+
+The SQLite confirmation store is protected for concurrent callback processing and
+old consumed or expired records are pruned when new confirmations are created.
+
+## Telegram rule wiring
+
+The deployment rules under `infra/rules.d/` provide the complete flow:
+
+```text
+telegram.message.new
+  -> home_control.handle_message
+  -> telegram.send_message with reply_markup
+
+telegram.callback_query.new
+  -> home_control.handle_callback
+  -> telegram.answer_callback_query
+  -> telegram.send_message with refreshed reply_markup
+```
+
+The message rule matches `from_is_bot: false`. Telegram callback updates can carry
+the original bot-authored message, which is normalized as a second message event;
+the filter prevents that parent message from recursively triggering Home Control.
+
+`telegram.send_message` accepts `reply_markup` as a structured object. Exact optional
+templates such as `{{ result.outputs.reply_markup }}` resolve to `null` when absent,
+so rules can pass optional markup without emitting a literal unresolved template.
+
+## Gateway contract
+
+The plugin sends an authenticated JSON request to:
+
+```text
+POST <gateway_url>/v1/command
+Authorization: Bearer <gateway_token>
+Content-Type: application/json
+
+{"operation": "lights_on"}
+```
+
+The gateway should independently enforce its own operation allowlist. A successful
+response uses `{"ok": true, "message": "..."}`; gateway errors are converted into
+a safe user-facing response without exposing exception details.
+
+## Verification
+
+Focused unit and runtime acceptance tests:
+
+```bash
+cd packages/call-baxter
+uv run --extra dev python -m pytest -q \
+  tests/test_home_control.py \
+  tests/test_home_control_runtime.py
+```
+
+The runtime test loads the actual `infra/rules.d` files and verifies the complete
+Telegram ingress → normalized event → rule → gateway action → Telegram reply path.

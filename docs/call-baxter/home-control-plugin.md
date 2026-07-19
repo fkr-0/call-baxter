@@ -1,0 +1,1 @@
+--8<-- "packages/call-baxter/docs/home-control-plugin.md"

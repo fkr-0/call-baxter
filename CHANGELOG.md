@@ -6,6 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Added structured Telegram `reply_markup` support and secure Home Control inline
+  quick-action keyboards for status, lights, and configured scenes.
+- Added end-to-end runtime coverage that loads the production Home Control rules and
+  validates message and callback flows through the Telegram send action.
+
+### Fixed
+
+- Rechecked Home Control user/chat authorization and operation allowlists for every
+  callback, invalidated cancelled confirmations, and made confirmation consumption
+  thread-safe and single-use.
+- Replaced global Home Control plugin state with per-registry configuration so reloads
+  and multiple runtime instances cannot retain or share stale credentials and allowlists.
+- Prevented callback parent messages authored by the bot from recursively triggering
+  the Home Control message rule.
+- Made exact missing optional templates resolve to `None` and omitted unavailable
+  optional Telegram callback attributes instead of persisting placeholder values.
+- Made the `.venv-e2e` ignore invariant work in fresh and isolated worktrees where
+  the ignored directory has not yet been created.
+- Declared `pytest-cov` in the WordPress plugin's development dependencies so the
+  coverage gate works in a clean checkout instead of relying on ambient packages.
+
+### Documentation
+
+- Added a Home Control plugin guide covering configuration, quick actions,
+  confirmation security, gateway contracts, and deployment verification.
+
 ## [0.7.1] - 2026-07-19
 
 ### Added

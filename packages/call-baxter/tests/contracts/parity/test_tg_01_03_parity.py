@@ -31,7 +31,7 @@ def test_tg_02_polling_offset_continuity_uses_projection_checkpoint(tmp_path):
                 return []
             return [message_update(update_id=8001, text='from-poller')]
 
-        def send_message(self, chat_id, text, reply_to_message_id=None):
+        def send_message(self, chat_id, text, reply_to_message_id=None, reply_markup=None):
             return {'message_id': 999, 'chat': {'id': chat_id}, 'text': text}
 
         def answer_callback_query(self, callback_query_id, text=None, show_alert=False):

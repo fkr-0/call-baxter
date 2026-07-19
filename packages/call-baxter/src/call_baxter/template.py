@@ -29,17 +29,20 @@ def _render_exact(value: str, event: EventEnvelope, result: ActionResult | None)
         return event.source
     if value == '{{ event.subject_ref }}':
         return event.subject_ref or ''
-    for attr_key, attr_val in event.attrs.items():
-        if value == f'{{{{ event.attrs.{attr_key} }}}}':
-            return attr_val
+    exact_match = _TEMPLATE_PATTERN.fullmatch(value)
+    if exact_match is not None:
+        key = exact_match.group(1).strip()
+        if key.startswith('event.attrs.'):
+            return event.attrs.get(key[len('event.attrs.'):])
     if result is not None:
         if value == '{{ result.code }}':
             return result.code
         if value == '{{ result.message }}':
             return result.message or ''
-        for key, val in result.outputs.items():
-            if value == f'{{{{ result.outputs.{key} }}}}':
-                return val
+        if exact_match is not None:
+            key = exact_match.group(1).strip()
+            if key.startswith('result.outputs.'):
+                return result.outputs.get(key[len('result.outputs.'):])
     return _UNRESOLVED
 
 

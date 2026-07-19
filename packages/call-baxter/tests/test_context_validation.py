@@ -32,6 +32,15 @@ def test_context_spec_validates_required_and_optional_field_types() -> None:
         }
     ) == []
 
+    assert spec.validate_payload(
+        {
+            'title': 'hello',
+            'count': 3,
+            'created_at': '2026-01-02T00:00:00Z',
+            'metadata': None,
+        }
+    ) == []
+
     assert spec.validate_payload({'title': 'hello', 'count': True, 'created_at': 'not-a-date'}) == [
         'invalid type for field count: expected integer',
         'invalid type for field created_at: expected datetime',

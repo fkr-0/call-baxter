@@ -21,7 +21,12 @@ call-baxter = { path = "../call-baxter", editable = true }
 tg-agent-cli = { path = "../tg-agent-cli", editable = true }
 
 [project.optional-dependencies]
-dev = ["pytest>=8.3.0", "ruff>=0.11.0", "mypy>=1.15.0"]
+dev = [
+  "pytest>=8.3.0",
+  "pytest-cov>=7.1.0",
+  "ruff>=0.11.0",
+  "mypy>=1.15.0",
+]
 
 [project.entry-points."call_baxter.plugins"]
 wordpress = "cb_wordpress_plugin:register"
