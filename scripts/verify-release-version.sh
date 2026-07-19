@@ -24,9 +24,12 @@ package_files = {
 }
 
 versions: dict[str, str] = {}
+projects: dict[str, dict[str, object]] = {}
 for package, path in package_files.items():
     with path.open("rb") as handle:
-        versions[package] = tomllib.load(handle)["project"]["version"]
+        project = tomllib.load(handle)["project"]
+        projects[package] = project
+        versions[package] = str(project["version"])
 
 unique_versions = set(versions.values())
 if len(unique_versions) != 1:
@@ -47,6 +50,26 @@ if init_match is None or init_match.group(1) != version:
         f"tg-agent-cli __version__ mismatch: expected {version}, found {actual}"
     )
 
+daemon_path = root / "packages/call-baxter/src/call_baxter/daemon/app.py"
+daemon_match = re.search(
+    r'version\s*=\s*["\']([^"\']+)["\']',
+    daemon_path.read_text(encoding="utf-8"),
+)
+if daemon_match is None or daemon_match.group(1) != version:
+    actual = daemon_match.group(1) if daemon_match else "missing"
+    raise SystemExit(
+        f"daemon API version mismatch: expected {version}, found {actual}"
+    )
+
+wordpress_dependencies = {
+    str(item) for item in projects["cb-wordpress-plugin"].get("dependencies", [])
+}
+for dependency in (f"call-baxter>={version}", f"tg-agent-cli>={version}"):
+    if dependency not in wordpress_dependencies:
+        raise SystemExit(
+            f"WordPress plugin dependency is not coordinated: missing {dependency}"
+        )
+
 changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
 if not re.search(rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$", changelog, re.MULTILINE):
     raise SystemExit(f"CHANGELOG.md has no dated {version} release heading")
@@ -56,6 +79,18 @@ if f"/releases/tag/v{version}" not in changelog:
 readme = (root / "README.md").read_text(encoding="utf-8")
 if f"Release `v{version}`" not in readme:
     raise SystemExit(f"README.md does not identify v{version} as the coordinated release")
+
+migration = (
+    root / "packages/call-baxter/docs/tgex-migration.md"
+).read_text(encoding="utf-8")
+expected_wheels = (
+    f"call_baxter-{version}-py3-none-any.whl",
+    f"tg_agent_cli-{version}-py3-none-any.whl",
+    f"cb_wordpress_plugin-{version}-py3-none-any.whl",
+)
+for wheel in expected_wheels:
+    if wheel not in migration:
+        raise SystemExit(f"TGEX migration guide has no coordinated wheel name: {wheel}")
 
 if expected is not None and expected != version:
     raise SystemExit(

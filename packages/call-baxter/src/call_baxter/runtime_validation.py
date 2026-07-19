@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 
@@ -58,5 +59,13 @@ def _matches_declared_type(value: Any, type_name: str) -> bool:
     if type_name == 'array':
         return isinstance(value, list)
     if type_name == 'datetime':
-        return isinstance(value, str)
+        if isinstance(value, datetime):
+            return True
+        if isinstance(value, str):
+            try:
+                datetime.fromisoformat(value.replace('Z', '+00:00'))
+                return True
+            except ValueError:
+                return False
+        return False
     return True

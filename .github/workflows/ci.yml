@@ -94,6 +94,12 @@ jobs:
       - name: Build Docker image
         run: docker build -f infra/Dockerfile .
 
+      - name: Smoke-test minimal container
+        run: ./scripts/smoke-container.sh minimal
+
+      - name: Smoke-test Home Control container
+        run: ./scripts/smoke-container.sh home-control
+
   docs:
     name: Build docs
     runs-on: ubuntu-latest

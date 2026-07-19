@@ -56,6 +56,26 @@ HOME_CONTROL_GATEWAY_TOKEN
 HOME_CONTROL_AVAILABLE_SCENES
 ```
 
+Start the shipped Home Control configuration with the dedicated Compose override:
+
+```bash
+cd infra
+cp .env.home-control.example .env
+# Replace every placeholder, then choose polling or configure the webhook.
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.home-control.yml \
+  config --quiet
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.home-control.yml \
+  up -d --build
+```
+
+The override replaces the default runtime configuration and root example rules with
+`deploy/home-control.yml` and `infra/rules.d/`. Running the base Compose file alone
+does not enable Home Control.
+
 The accompanying `infra/rules.d/home-control-*.yml` rules return Telegram inline
 keyboards and revalidate authorization on callback presses. Destructive operations
 remain user-bound, expiring, single-use confirmations.

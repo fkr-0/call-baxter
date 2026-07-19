@@ -19,8 +19,8 @@ schedules:
   - name: telegram-home-control
     poller: telegram.updates
     interval_seconds: ${TELEGRAM_POLL_INTERVAL_SECONDS:-5}
-    enabled: true
+    enabled: ${TELEGRAM_POLL_ENABLED:-true}
     config:
       timeout: ${TELEGRAM_POLL_TIMEOUT_SECONDS:-30}
-      limit: 100
-      allowed_updates: message,callback_query
+      limit: ${TELEGRAM_POLL_LIMIT:-100}
+      allowed_updates: ${TELEGRAM_ALLOWED_UPDATES:-message,callback_query}

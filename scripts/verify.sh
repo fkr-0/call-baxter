@@ -3,6 +3,18 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+echo "== clean patch formatting =="
+(cd "$ROOT" && git diff HEAD --check)
+
+echo "== locked dependency graphs =="
+for project in \
+  packages/call-baxter \
+  packages/tg-agent-cli \
+  packages/wordpress-plugin \
+  tools/docs; do
+  (cd "$ROOT/$project" && uv lock --check)
+done
+
 run_pkg_tests() {
   local pkg="$1"
   echo "== pytest: ${pkg} =="
@@ -46,8 +58,19 @@ run_pkg_build call-baxter
 run_pkg_build tg-agent-cli
 run_pkg_build wordpress-plugin
 
+echo "== installed release artifacts =="
+bash "${ROOT}/scripts/smoke-packages.sh"
+
 echo "== compose config =="
-(cd "${ROOT}/infra" && docker compose --env-file .env.example config >/dev/null)
+(
+  cd "${ROOT}/infra"
+  docker compose --env-file .env.example config >/dev/null
+  docker compose \
+    --env-file .env.home-control.example \
+    -f docker-compose.yml \
+    -f docker-compose.home-control.yml \
+    config >/dev/null
+)
 
 echo "== docker hardening =="
 "${ROOT}/scripts/verify-docker-hardening.sh"

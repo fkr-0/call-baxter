@@ -186,11 +186,41 @@
       "run": [
         "bash",
         "-lc",
-        "./scripts/smoke-container.sh"
+        "./scripts/smoke-container.sh minimal"
       ],
-      "description": "Build and smoke-test the call-baxter container over UDS",
+      "description": "Build and smoke-test the minimal call-baxter container over UDS",
       "category": "custom",
       "timeoutMs": 240000
+    },
+    "smoke-home-control-container": {
+      "run": [
+        "bash",
+        "-lc",
+        "./scripts/smoke-container.sh home-control"
+      ],
+      "description": "Build and smoke-test the Home Control deployment over UDS",
+      "category": "custom",
+      "timeoutMs": 240000
+    },
+    "smoke-packages": {
+      "run": [
+        "bash",
+        "-lc",
+        "./scripts/smoke-packages.sh"
+      ],
+      "description": "Install built wheels together and smoke-test entry points",
+      "category": "custom",
+      "timeoutMs": 120000
+    },
+    "verify-release": {
+      "run": [
+        "bash",
+        "-lc",
+        "./scripts/verify-release.sh"
+      ],
+      "description": "Run the complete coordinated release gate including container smokes",
+      "category": "test",
+      "timeoutMs": 600000
     },
     "coverage": {
       "run": [

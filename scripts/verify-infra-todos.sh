@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE="${ROOT}/infra/docker-compose.yml"
+HOME_COMPOSE="${ROOT}/infra/docker-compose.home-control.yml"
 CI="${ROOT}/.github/workflows/ci.yml"
 
 require_grep() {
@@ -21,11 +22,17 @@ done
 require_grep '^concurrency:' "$CI" 'CI workflow must define a concurrency group'
 require_grep 'cancel-in-progress:[[:space:]]+true' "$CI" 'CI concurrency must cancel in-progress duplicate runs'
 require_grep 'docker build -f infra/Dockerfile \.' "$CI" 'CI must build the Docker image'
+require_grep 'smoke-container.sh minimal' "$CI" 'CI must smoke-test the minimal container'
+require_grep 'smoke-container.sh home-control' "$CI" 'CI must smoke-test the Home Control container'
 
 require_grep 'TGCLI_BOT_TOKEN:[[:space:]]+[$]\{TGCLI_BOT_TOKEN:[?]TGCLI_BOT_TOKEN is required\}' "$COMPOSE" 'TGCLI_BOT_TOKEN must be required in Compose'
 require_grep 'TELEGRAM_WEBHOOK_SECRET:[[:space:]]+[$]\{TELEGRAM_WEBHOOK_SECRET:[?]TELEGRAM_WEBHOOK_SECRET is required\}' "$COMPOSE" 'TELEGRAM_WEBHOOK_SECRET must be required in Compose'
 require_grep 'condition:[[:space:]]+service_healthy' "$COMPOSE" 'caddy must depend on call-baxter service health'
 require_grep '^      - ../rules.d:/srv/rules.d:ro$' "$COMPOSE" 'Compose must mount repo-root rules.d read-only'
+require_grep '^      - ./rules.d:/srv/rules.d:ro$' "$HOME_COMPOSE" 'Home Control Compose must mount its production rules read-only'
+require_grep '^      - ./deploy/home-control.yml:/srv/config/call-baxter.yml:ro$' "$HOME_COMPOSE" 'Home Control Compose must activate the Home Control runtime config'
+require_grep 'HOME_CONTROL_ALLOWED_USER_IDS:[[:space:]]+[$]\{HOME_CONTROL_ALLOWED_USER_IDS:[?]' "$HOME_COMPOSE" 'Home Control user allowlist must be required'
+require_grep 'HOME_CONTROL_GATEWAY_TOKEN:[[:space:]]+[$]\{HOME_CONTROL_GATEWAY_TOKEN:[?]' "$HOME_COMPOSE" 'Home Control gateway token must be required'
 
 python3 - <<'PY' "$COMPOSE"
 from __future__ import annotations
@@ -54,3 +61,8 @@ if [[ -e "${ROOT}/.env.example" ]]; then
   echo 'infra verification error: root .env.example duplicates infra/.env.example' >&2
   exit 1
 fi
+
+test -f "${ROOT}/infra/.env.home-control.example" || {
+  echo 'infra verification error: Home Control example environment is missing' >&2
+  exit 1
+}

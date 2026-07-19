@@ -38,7 +38,23 @@ Run the canonical verification gate before changing or releasing the repository:
 ./scripts/verify.sh
 ```
 
-This root gate runs all package tests, ruff, mypy, coordinated release-version validation, package builds, Compose validation, Docker hardening checks, infra todo checks, repository hygiene checks, documentation command checks, quality/architecture todo checks, and coverage floors.
+This root gate runs lockfile validation, all package tests, ruff, mypy, coordinated
+release-version validation, package builds, installation tests for the built wheels,
+Compose validation, Docker hardening checks, infra todo checks, repository hygiene
+checks, documentation command checks, quality/architecture todo checks, and coverage
+floors.
+
+After the wheels have been built, their focused installed-artifact smoke test is:
+
+```bash
+./scripts/smoke-packages.sh
+```
+
+The complete release gate additionally starts both shipped container configurations:
+
+```bash
+./scripts/verify-release.sh v0.7.3
+```
 
 Focused infra todo verification is also available with:
 
@@ -72,13 +88,12 @@ Use `infra/` only for the minimal Call Baxter + Caddy layout. That image does no
 
 ## TGEX replacement release
 
-Release `v0.7.1` ships `call-baxter`, `tg-agent-cli`, and `cb-wordpress-plugin` as one coordinated replacement for the former TGEX/`telegras2` application.
+Release `v0.7.3` ships `call-baxter`, `tg-agent-cli`, and `cb-wordpress-plugin` as one coordinated replacement for the former TGEX/`telegras2` application.
 
-This patch release revalidates every operational item from `TODO.yml` with release-gated
-regression coverage. It includes a real authenticated Unix-socket health check, a complete
-slow ingress-to-action acceptance path, atomic live-reload validation, SQLite URI integration
-coverage, safer active receipt retention, and richer ingress diagnostics. It also includes
-the Sonic Byte notification plugin.
+This release adds secured Telegram Home Control quick actions, production Compose wiring,
+cross-process single-use confirmation guarantees, and complete message/callback runtime
+acceptance coverage. It also validates the built wheels in a clean environment and adds a
+release gate that starts both the minimal and Home Control containers over Unix sockets.
 
 The `call-baxter` package installs compatible `telegras` and `telegras2` launchers. Existing webhook and polling deployments can retain the legacy command names, environment aliases, webhook path, `/healthz`, and `/internal/introspection/*` clients while the process runs the Call Baxter runtime.
 

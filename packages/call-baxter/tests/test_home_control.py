@@ -1,5 +1,7 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 
 import pytest
@@ -7,6 +9,7 @@ import pytest
 from call_baxter.models import ActionInvocation
 from call_baxter.plugins.home_control import (
     _ACTION_INSTANCE_KEY,
+    _MAX_GATEWAY_RESPONSE_BYTES,
     ConfirmationStore,
     HomeControlAction,
     parse_command,
@@ -63,6 +66,9 @@ class TestConfirmationStore:
     def test_create_and_consume(self):
         token = self.store.create(user_id=123, operation="restart_ha")
         assert token is not None
+        assert token.startswith("hc:")
+        assert len(token) >= 27
+        assert len(f"cancel:{token}".encode("utf-8")) <= 64
         result = self.store.consume(token, user_id=123)
         assert result == "restart_ha"
 
@@ -84,6 +90,37 @@ class TestConfirmationStore:
 
         assert results.count("restart_ha") == 1
         assert results.count(None) == 3
+
+    def test_concurrent_consumption_across_connections_is_single_use(
+        self, tmp_path: Path
+    ) -> None:
+        store_a = ConfirmationStore(str(tmp_path / "confirmations.db"), ttl_seconds=5)
+        store_b = ConfirmationStore(str(tmp_path / "confirmations.db"), ttl_seconds=5)
+        try:
+            for _ in range(50):
+                token = store_a.create(user_id=123, operation="restart_ha")
+                barrier = Barrier(2)
+
+                def consume(store: ConfirmationStore) -> str | None:
+                    barrier.wait()
+                    return store.consume(token, user_id=123)
+
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    results = list(executor.map(consume, (store_a, store_b)))
+
+                assert results.count("restart_ha") == 1
+                assert results.count(None) == 1
+        finally:
+            store_a.close()
+            store_b.close()
+
+    def test_file_store_enables_wal_and_busy_timeout(self, tmp_path: Path) -> None:
+        store = ConfirmationStore(str(tmp_path / "confirmations.db"), ttl_seconds=5)
+        try:
+            assert store._conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+            assert store._conn.execute("PRAGMA busy_timeout").fetchone()[0] >= 5000
+        finally:
+            store.close()
 
     def test_rejects_wrong_user(self):
         token = self.store.create(user_id=123, operation="restart_ha")
@@ -270,10 +307,79 @@ class TestHomeControlAction:
                 available_scenes=["not valid"],
             )
 
+    @pytest.mark.parametrize(
+        ("gateway_url", "gateway_token", "confirmation_ttl", "message"),
+        [
+            ("file:///tmp/gateway", "secret", 120, "absolute HTTP"),
+            ("gateway.test", "secret", 120, "absolute HTTP"),
+            ("http://user:password@gateway.test", "secret", 120, "absolute HTTP"),
+            ("http://gateway.test?mode=unsafe", "secret", 120, "absolute HTTP"),
+            ("http://gateway.test#fragment", "secret", 120, "absolute HTTP"),
+            ("http://gateway.test", "", 120, "must not be empty"),
+            ("http://gateway.test", "secret", 0, "greater than zero"),
+        ],
+    )
+    def test_rejects_unsafe_gateway_or_confirmation_configuration(
+        self,
+        gateway_url,
+        gateway_token,
+        confirmation_ttl,
+        message,
+    ):
+        with pytest.raises(ValueError, match=message):
+            HomeControlAction(
+                allowed_user_ids={100},
+                allowed_chat_ids=set(),
+                gateway_url=gateway_url,
+                gateway_token=gateway_token,
+                confirmation_db=":memory:",
+                confirmation_ttl=confirmation_ttl,
+            )
+
     def test_gateway_failure_returns_error(self):
         with patch.object(self.action, "_call_gateway", side_effect=Exception("connection refused")):
             reply = self.action.handle_message(user_id=100, chat_id=500, text="/lights on")
         assert "error" in reply["text"].lower() or "unavailable" in reply["text"].lower()
+
+    def test_malformed_gateway_response_returns_safe_error(self):
+        with patch.object(self.action, "_call_gateway", return_value=["not", "an", "object"]):
+            reply = self.action.handle_message(user_id=100, chat_id=500, text="/status")
+        assert "unavailable" in reply["text"].lower()
+
+    def test_gateway_http_response_is_bounded_and_must_be_an_object(self):
+        class Response:
+            def __init__(self, payload: bytes) -> None:
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                return None
+
+            def read(self, limit: int) -> bytes:
+                return self.payload[:limit]
+
+        with patch(
+            "call_baxter.plugins.home_control.urlopen",
+            return_value=Response(b'{"ok":true,"message":"accepted"}'),
+        ):
+            reply = self.action.handle_message(user_id=100, chat_id=500, text="/status")
+        assert "accepted" in reply["text"]
+
+        with patch(
+            "call_baxter.plugins.home_control.urlopen",
+            return_value=Response(b"x" * (_MAX_GATEWAY_RESPONSE_BYTES + 1)),
+        ):
+            reply = self.action.handle_message(user_id=100, chat_id=500, text="/status")
+        assert "unavailable" in reply["text"].lower()
+
+        with patch(
+            "call_baxter.plugins.home_control.urlopen",
+            return_value=Response(b"[]"),
+        ):
+            reply = self.action.handle_message(user_id=100, chat_id=500, text="/status")
+        assert "unavailable" in reply["text"].lower()
 
 
 def test_register_requires_gateway_configuration() -> None:

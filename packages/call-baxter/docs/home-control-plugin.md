@@ -24,9 +24,16 @@ plugins:
       available_scenes: ${HOME_CONTROL_AVAILABLE_SCENES:-evening,bright}
 ```
 
-`gateway_url` and `gateway_token` are required. A request is authorized when either
-its Telegram user ID or its chat ID is allowlisted. The same authorization check is
-performed again for every callback-button press.
+`gateway_url` and `gateway_token` are required, and `confirmation_ttl` must be
+positive. The gateway URL must be an absolute `http://` or `https://` URL without
+embedded credentials, query parameters, or fragments. A request is authorized when
+either its Telegram user ID or its chat ID is allowlisted. The same authorization
+check is performed again for every callback-button press.
+
+For the shipped container deployment, use `infra/docker-compose.home-control.yml`
+with `infra/.env.home-control.example`. The override activates this plugin config and
+mounts `infra/rules.d/`; the base Compose file intentionally remains the minimal
+runtime deployment.
 
 ## Commands and quick actions
 
@@ -56,11 +63,13 @@ record with these properties:
 
 - bound to the requesting Telegram user;
 - expires after `confirmation_ttl` seconds;
-- consumed atomically and usable only once;
+- consumed atomically and usable only once, including across daemon processes;
 - cancelled confirmations are consumed and cannot later be replayed.
 
-The SQLite confirmation store is protected for concurrent callback processing and
-old consumed or expired records are pruned when new confirmations are created.
+Confirmation tokens use high-entropy URL-safe randomness and remain within Telegram's
+callback-data limit. The SQLite store uses WAL mode, a busy timeout, and immediate
+transactions for concurrent callback processing. Old consumed or expired records are
+pruned when new confirmations are created.
 
 ## Telegram rule wiring
 
@@ -98,8 +107,9 @@ Content-Type: application/json
 ```
 
 The gateway should independently enforce its own operation allowlist. A successful
-response uses `{"ok": true, "message": "..."}`; gateway errors are converted into
-a safe user-facing response without exposing exception details.
+response uses `{"ok": true, "message": "..."}`. Responses must be JSON objects and
+are limited to 64 KiB. Network, decoding, shape, and size errors are converted into a
+safe user-facing response without exposing exception details or credentials.
 
 ## Verification
 
@@ -114,3 +124,9 @@ uv run --extra dev python -m pytest -q \
 
 The runtime test loads the actual `infra/rules.d` files and verifies the complete
 Telegram ingress → normalized event → rule → gateway action → Telegram reply path.
+
+The release container smoke test loads the shipped Compose override, config, and rules:
+
+```bash
+./scripts/smoke-container.sh home-control
+```

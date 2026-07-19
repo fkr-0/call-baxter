@@ -6,24 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-07-19
+
 ### Added
 
 - Added structured Telegram `reply_markup` support and secure Home Control inline
   quick-action keyboards for status, lights, and configured scenes.
 - Added end-to-end runtime coverage that loads the production Home Control rules and
   validates message and callback flows through the Telegram send action.
+- Added a dedicated Home Control Compose override and example environment that mount
+  the shipped runtime configuration and production rules.
+- Added clean-environment wheel installation checks plus a coordinated release gate
+  that smoke-tests both shipped container configurations over Unix sockets.
 
 ### Fixed
 
 - Rechecked Home Control user/chat authorization and operation allowlists for every
   callback, invalidated cancelled confirmations, and made confirmation consumption
-  thread-safe and single-use.
+  atomic and single-use across threads and independent daemon processes.
+- Increased confirmation-token entropy, enabled SQLite WAL/busy-timeout handling, and
+  made confirmation creation and consumption rollback safely on database errors.
 - Replaced global Home Control plugin state with per-registry configuration so reloads
   and multiple runtime instances cannot retain or share stale credentials and allowlists.
 - Prevented callback parent messages authored by the bot from recursively triggering
   the Home Control message rule.
+- Restricted Home Control gateways to credential-free absolute HTTP(S) URLs and
+  bounded/validated gateway JSON responses before using them.
 - Made exact missing optional templates resolve to `None` and omitted unavailable
   optional Telegram callback attributes instead of persisting placeholder values.
+- Aligned compatibility-plugin `datetime` validation with the native ISO timestamp
+  contract instead of accepting arbitrary strings.
 - Made the `.venv-e2e` ignore invariant work in fresh and isolated worktrees where
   the ignored directory has not yet been created.
 - Declared `pytest-cov` in the WordPress plugin's development dependencies so the
@@ -33,6 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Added a Home Control plugin guide covering configuration, quick actions,
   confirmation security, gateway contracts, and deployment verification.
+- Updated the TGEX migration guide and coordinated installation examples for 0.7.3.
 
 ## [0.7.1] - 2026-07-19
 
@@ -167,3 +180,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 [0.6.1]: https://github.com/fkr-0/call-baxter/releases/tag/v0.6.1
 [0.7.0]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.0
 [0.7.1]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.1
+[0.7.3]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.3

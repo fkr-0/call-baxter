@@ -10,9 +10,13 @@ fail() {
 }
 
 grep -q './scripts/verify.sh' README.md || fail 'README.md does not mention the canonical ./scripts/verify.sh gate'
+grep -q './scripts/verify-release.sh v' README.md || fail 'README.md does not mention the release verification gate'
+grep -q './scripts/smoke-packages.sh' README.md || fail 'README.md does not mention installed-wheel smoke verification'
 grep -q './scripts/verify-infra-todos.sh' README.md || fail 'README.md does not mention the infra todo verification gate'
 grep -q './scripts/verify-qual-arch-todos.sh' README.md || fail 'README.md does not mention the quality/architecture todo verification gate'
 grep -q 'scripts/verify.sh' bridge.json || fail 'bridge.json does not expose the canonical verify gate'
+grep -q 'scripts/verify-release.sh' bridge.json || fail 'bridge.json does not expose the release gate'
+grep -q 'scripts/smoke-packages.sh' bridge.json || fail 'bridge.json does not expose installed-wheel smoke verification'
 grep -q 'scripts/verify-infra-todos.sh' bridge.json || fail 'bridge.json does not expose the infra todo gate'
 grep -q 'scripts/verify-qual-arch-todos.sh' bridge.json || fail 'bridge.json does not expose the quality/architecture todo gate'
 grep -q 'uv run --project tools/docs --locked mkdocs serve' README.md || fail 'README.md does not document the locked local docs preview'
@@ -22,6 +26,8 @@ grep -q 'CALL_BAXTER_API_KEY' README.md || fail 'README.md does not document CAL
 grep -q 'CALL_BAXTER_INGRESS_TOKEN' README.md || fail 'README.md does not document CALL_BAXTER_INGRESS_TOKEN'
 grep -q 'allowed_subcommands' README.md || fail 'README.md does not document zrok allowed_subcommands'
 grep -q 'docker/TELEGRAM_WORDPRESS_TUTORIAL.md' README.md || fail 'README.md does not link the complete Docker tutorial'
+grep -q 'docker-compose.home-control.yml' infra/deploy/README.md || fail 'Home Control docs do not use the shipped Compose override'
+grep -q '.env.home-control.example' infra/deploy/README.md || fail 'Home Control docs do not use the shipped example environment'
 grep -q 'Telegram to WordPress with Docker' mkdocs.yml || fail 'MkDocs navigation does not expose the complete Docker tutorial'
 grep -q 'check_paths: true' mkdocs.yml || fail 'MkDocs snippet paths are not validated'
 grep -Eq '^[[:space:]]*- search:' mkdocs.yml || fail 'MkDocs search plugin is not explicitly configured'
