@@ -120,6 +120,7 @@ nav:
       - Architecture: call-baxter/architecture.md
       - CLI: call-baxter/cli.md
       - Daemon API: call-baxter/daemon-api.md
+      - Operational TODO Validation: call-baxter/operational-todo-validation.md
       - Plugin System: call-baxter/plugin-system.md
       - Sonic Byte Plugin: call-baxter/sonic-byte-plugin.md
       - Schema: call-baxter/schema.md

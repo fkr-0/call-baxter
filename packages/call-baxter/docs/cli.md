@@ -3,6 +3,8 @@
 All commands require `--config-file`.
 Use `--daemon-url http://127.0.0.1:8943` to target a running daemon.
 Without `--daemon-url`, the CLI runs the runtime locally against the configured database.
+Use `http+unix:///absolute/path/to/cb.sock` for a Unix-domain socket. If daemon admin
+authentication is enabled, set `CALL_BAXTER_API_KEY` or pass `--daemon-api-key`.
 
 ## Health and reload
 
@@ -10,6 +12,9 @@ Without `--daemon-url`, the CLI runs the runtime locally against the configured 
 cb --config-file <file> health
 cb --config-file <file> reload
 ```
+
+Remote CLI calls raise on HTTP 4xx/5xx responses. `health` exits non-zero unless the
+daemon returns `"ok": true`, which makes it safe for Docker and service-manager checks.
 
 ## Plugins and rules
 

@@ -42,7 +42,10 @@ call-baxter \
 ```
 
 The UDS-aware `call-baxter health` command is suitable for local service checks and
-Docker health checks without opening a TCP listener.
+Docker health checks without opening a TCP listener. When `CALL_BAXTER_API_KEY` is set
+for the daemon, the CLI automatically uses the same environment variable. An explicit
+`--daemon-api-key` value is also supported. HTTP authentication and server errors make
+the health command exit non-zero.
 
 ## Configuration behavior
 
@@ -77,7 +80,11 @@ GET  /v1/ingress/results/{receipt}
 
 Async calls return `{"accepted": true, "ref": "ing:...", "status": "accepted"}`.
 Receipt state is process-local and intended for short-lived diagnostics, not durable
-workflow storage.
+workflow storage. Terminal receipts are trimmed when the in-process limit is reached;
+accepted and processing receipts are never evicted before their work finishes.
+
+The operational acceptance matrix and exact regression-test mapping live in
+`docs/operational-todo-validation.md`.
 
 ## What this scaffold proves
 

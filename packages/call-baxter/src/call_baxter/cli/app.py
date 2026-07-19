@@ -44,6 +44,8 @@ class HealthCmd(BaseModel):
         root = get_root_cli()
         result = root.client().health()
         print(_format_output(result))
+        if result.get("ok") is not True:
+            raise SystemExit(1)
 
 
 class ReloadCmd(BaseModel):
@@ -476,6 +478,13 @@ class CallbackCli(BaseSettings, cli_parse_args=True):
             "Override daemon URL; use http://host:port or http+unix:///path/to/socket"
         ),
     )
+    daemon_api_key: str | None = Field(
+        default=None,
+        description=(
+            "Bearer token for daemon admin endpoints; defaults to "
+            "CALL_BAXTER_API_KEY"
+        ),
+    )
     output: str = Field(default="json", description="Output format")
 
     health: CliSubCommand[HealthCmd] = Field(
@@ -508,7 +517,12 @@ class CallbackCli(BaseSettings, cli_parse_args=True):
     )
 
     def client(self):
-        return build_client(self.config_file, self.database_url, self.daemon_url)
+        return build_client(
+            self.config_file,
+            self.database_url,
+            self.daemon_url,
+            self.daemon_api_key,
+        )
 
     def cli_cmd(self) -> None:
         token = _root_cli.set(self)
@@ -531,7 +545,11 @@ def run_cli(argv: list[str]) -> str:
         argv = ["--help"]
     output = io.StringIO()
     with redirect_stdout(output):
-        CliApp.run(CallbackCli, cli_args=argv)
+        try:
+            CliApp.run(CallbackCli, cli_args=argv)
+        except SystemExit as exc:
+            if exc.code not in {None, 0}:
+                raise
     return output.getvalue()
 
 

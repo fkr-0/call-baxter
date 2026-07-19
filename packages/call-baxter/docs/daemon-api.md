@@ -20,6 +20,11 @@ call-baxter \
   health
 ```
 
+When daemon admin authentication is enabled, set `CALL_BAXTER_API_KEY` for both the
+daemon and the health-check process, or pass `--daemon-api-key`. The HTTP client raises
+on 4xx/5xx responses and `health` exits non-zero unless the response contains
+`"ok": true`, so Docker does not mistake an authentication error for a healthy service.
+
 ## Registry and rule inspection
 
 - `GET /v1/plugins`
@@ -44,9 +49,14 @@ call-baxter \
 - `POST /v1/pollers/{name}/run`
 
 Async ingress validates authentication and the ingress name before returning HTTP 200.
-Processing then runs outside the ASGI event loop. Completion, matched-rule counts, action
-statuses, and failures are logged. A receipt progresses through `accepted`, `processing`,
-and either `complete` or `failed`.
+Processing then runs outside the ASGI event loop. Start logs include the ingress and a
+safe payload-kind classification. Completion logs include emitted event references with
+their source/kind, matched-rule identifiers, action statuses, and failures. A receipt
+progresses through `accepted`, `processing`, and either `complete` or `failed`.
+
+Receipt storage is process-local and capped for diagnostics. Only terminal `complete` or
+`failed` receipts are eligible for trimming; accepted and processing receipts remain
+available until their work reaches a terminal state.
 
 The synchronous `/v1/events/publish` contract is unchanged.
 

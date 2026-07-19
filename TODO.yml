@@ -1,6 +1,7 @@
 # call-baxter — operational issues & improvements from home-control deployment
 # 2026-07-19: discovered during webhook-mode deployment to VPS
 # Resolved in coordinated release 0.7.0.
+# Re-audited and end-to-end regression validated in coordinated release 0.7.1.
 
 # ============================================================================
 # ASYNC INGRESS (highest priority — blocks webhook integrations)
@@ -13,6 +14,11 @@
   file: packages/call-baxter/src/call_baxter/daemon/app.py
   status: done
   resolved_in: 0.7.0
+  validated_in: 0.7.1
+  regression_tests:
+    - packages/call-baxter/tests/test_operational_todo_acceptance.py::test_async_ingress_todos_are_end_to_end_and_publish_stays_synchronous
+    - packages/call-baxter/tests/test_daemon.py::test_webhook_acknowledges_slow_ingress_before_processing_completes
+    - packages/call-baxter/tests/test_operational_todo_acceptance.py::test_receipt_retention_never_evicts_active_ingress
   description: >
     post_ingress() and post_webhook() call rt().run_ingress() synchronously.
     The HTTP response is only sent AFTER the full event pipeline completes
@@ -42,6 +48,9 @@
   file: packages/call-baxter/src/call_baxter/daemon/app.py
   status: done
   resolved_in: 0.7.0
+  validated_in: 0.7.1
+  regression_tests:
+    - packages/call-baxter/tests/test_operational_todo_acceptance.py::test_async_ingress_todos_are_end_to_end_and_publish_stays_synchronous
   description: >
     Some callers (internal tools, CLI) benefit from synchronous responses that
     include the action result. Webhook sources need async. This should be
@@ -59,6 +68,10 @@
   file: packages/call-baxter/src/call_baxter/daemon/app.py
   status: done
   resolved_in: 0.7.0
+  validated_in: 0.7.1
+  regression_tests:
+    - packages/call-baxter/tests/test_operational_todo_acceptance.py::test_async_ingress_todos_are_end_to_end_and_publish_stays_synchronous
+    - packages/call-baxter/tests/test_daemon.py::test_webhook_acknowledges_slow_ingress_before_processing_completes
   description: >
     When processing moves to background, there is no log output showing what
     happened. The only visibility is uvicorn access logs showing the inbound
@@ -78,6 +91,9 @@
   file: packages/call-baxter/src/call_baxter/plugins/telegram.py
   status: done
   resolved_in: 0.7.0
+  validated_in: 0.7.1
+  regression_tests:
+    - packages/call-baxter/tests/test_telegram_projection_interop.py::test_telegram_poll_schedule_warns_at_startup_without_offset_persistence
   description: >
     The telegram.updates poller re-fetches ALL pending updates on every cycle
     when no database_url is configured in the schedule config. This causes
@@ -93,6 +109,10 @@
   file: packages/tg-agent-cli/src/tg_agent_cli/config.py
   status: done
   resolved_in: 0.7.0
+  validated_in: 0.7.1
+  regression_tests:
+    - packages/tg-agent-cli/tests/test_cli_settings.py::test_absolute_sqlite_uri_opens_the_requested_database
+    - packages/tg-agent-cli/tests/test_cli_settings.py::test_resolve_database_path_rejects_ambiguous_sqlite_uri
   description: >
     resolve_database_path("sqlite:///srv/data/foo.db") strips the scheme then
     prepends a base directory, producing /opt/baxter/srv/data/foo.db. Callers
@@ -108,6 +128,10 @@
   file: packages/call-baxter/src/call_baxter/config.py
   status: done
   resolved_in: 0.7.0
+  validated_in: 0.7.1
+  regression_tests:
+    - packages/call-baxter/tests/test_operational_todo_acceptance.py::test_cli_help_documents_environment_expansion
+    - packages/call-baxter/tests/test_config_and_daemon_modes.py::test_runtime_file_config_expands_env_variables
   description: >
     Config YAML supports ${VAR} and ${VAR:-default} for env var expansion but
     this is nowhere documented. Users discover it from examples or source.
@@ -121,6 +145,10 @@
   file: packages/call-baxter/src/call_baxter/daemon/app.py
   status: done
   resolved_in: 0.7.0
+  validated_in: 0.7.1
+  regression_tests:
+    - packages/call-baxter/tests/test_operational_todo_acceptance.py::test_config_file_changes_reload_live_and_invalid_config_is_atomic
+    - packages/call-baxter/tests/test_daemon_edge_cases.py::test_config_reload_loop_reloads_once_after_file_change
   description: >
     When mounted config YAML changes on disk, the running daemon doesn't detect
     it. Docker Compose won't recreate the container unless compose file changes.
@@ -134,6 +162,9 @@
   file: packages/call-baxter/src/call_baxter/daemon/app.py
   status: done
   resolved_in: 0.7.0
+  validated_in: 0.7.1
+  regression_tests:
+    - packages/call-baxter/tests/test_operational_todo_acceptance.py::test_cli_health_reaches_authenticated_daemon_over_real_uds
   description: >
     In --uds mode there's no TCP port for Docker HEALTHCHECK or monitoring.
     Had to switch entirely to TCP binding for health + ingress.

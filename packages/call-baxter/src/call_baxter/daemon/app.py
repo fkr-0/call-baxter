@@ -195,6 +195,41 @@ def _action_summaries(runtime: RuntimeApp, action_refs: list[str]) -> list[dict[
     ]
 
 
+def _event_summaries(runtime: RuntimeApp, event_refs: list[str]) -> list[dict[str, Any]]:
+    wanted = set(event_refs)
+    if not wanted:
+        return []
+    list_events = getattr(runtime, "list_events", None)
+    if not callable(list_events):
+        return [{"ref": ref, "source": None, "kind": None} for ref in event_refs]
+    return [
+        {
+            "ref": item.get("ref"),
+            "source": item.get("source"),
+            "kind": item.get("kind"),
+        }
+        for item in list_events()
+        if item.get("ref") in wanted
+    ]
+
+
+def _payload_kind(payload: dict[str, Any]) -> str:
+    explicit = payload.get("kind")
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    for candidate in (
+        "message",
+        "edited_message",
+        "channel_post",
+        "edited_channel_post",
+        "callback_query",
+        "message_reaction",
+    ):
+        if candidate in payload:
+            return candidate
+    return "unknown"
+
+
 async def _process_ingress(
     runtime: RuntimeApp,
     *,
@@ -204,7 +239,12 @@ async def _process_ingress(
     receipts: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Execute blocking ingress work outside the event loop with diagnostics."""
-    _log.info("Ingress processing started: name=%s receipt=%s", name, receipt_ref or "sync")
+    _log.info(
+        "Ingress processing started: name=%s receipt=%s payload_kind=%s",
+        name,
+        receipt_ref or "sync",
+        _payload_kind(payload),
+    )
     if receipt_ref is not None and receipts is not None:
         receipts[receipt_ref]["status"] = "processing"
         receipts[receipt_ref]["started_at"] = datetime.now(timezone.utc).isoformat()
@@ -223,15 +263,18 @@ async def _process_ingress(
         raise
 
     dumped = result.model_dump()
+    events = _event_summaries(runtime, result.emitted_refs)
     actions = _action_summaries(runtime, result.action_refs)
     failed_actions = [item for item in actions if item.get("status") != "ok"]
     log = _log.warning if failed_actions else _log.info
     log(
-        "Ingress processing completed: name=%s receipt=%s events=%d rules=%d actions=%s",
+        "Ingress processing completed: name=%s receipt=%s events=%s rules=%d "
+        "matched_rule_ids=%s actions=%s",
         name,
         receipt_ref or "sync",
-        len(result.emitted_refs),
+        events,
         len(result.matched_rule_ids),
+        result.matched_rule_ids,
         actions,
     )
     if receipt_ref is not None and receipts is not None:
@@ -248,7 +291,17 @@ async def _process_ingress(
 
 def _trim_receipts(receipts: dict[str, dict[str, Any]], maximum: int = 1000) -> None:
     while len(receipts) >= maximum:
-        receipts.pop(next(iter(receipts)))
+        terminal_ref = next(
+            (
+                ref
+                for ref, receipt in receipts.items()
+                if receipt.get("status") in {"complete", "failed"}
+            ),
+            None,
+        )
+        if terminal_ref is None:
+            break
+        receipts.pop(terminal_ref)
 
 
 def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
@@ -329,7 +382,7 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Call Baxter Daemon",
-        version="0.7.0",  # kept in sync with pyproject.toml
+        version="0.7.1",  # kept in sync with pyproject.toml
         description="Event-driven runtime with plugin system and rule engine",
         lifespan=lifespan,
     )

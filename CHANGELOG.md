@@ -6,11 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-07-19
+
 ### Added
 
 - Added the built-in `call_baxter.plugins.sonic_byte` integration with structured
   inspect, constrained WAV rendering, and detached or synchronous playback
   actions for the external `sonic-byte-codec` script.
+- Added a release-gated operational acceptance suite mapping every `TODO.yml` item
+  to a concrete pytest regression test, including real Unix-socket daemon coverage.
+
+### Fixed
+
+- Kept active asynchronous ingress receipts from being evicted while work is still
+  accepted or processing under high request volume.
+- Added event source/kind and matched rule identifiers to ingress completion logs.
+- Made daemon CLI requests fail on HTTP errors and added authenticated UDS health
+  checks through `CALL_BAXTER_API_KEY` or `--daemon-api-key`.
+
+### Documentation
+
+- Documented the implementation and end-to-end evidence for all eight operational
+  TODO items and added validation metadata directly to `TODO.yml`.
 
 ## [0.7.0] - 2026-07-19
 
@@ -121,3 +138,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 [0.6.1]: https://github.com/fkr-0/call-baxter/releases/tag/v0.6.1
 [0.7.0]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.0
+[0.7.1]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.1

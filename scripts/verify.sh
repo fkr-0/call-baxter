@@ -58,6 +58,9 @@ bash "${ROOT}/scripts/verify-docker-layout.sh"
 echo "== infra todo invariants =="
 bash "${ROOT}/scripts/verify-infra-todos.sh"
 
+echo "== operational todo acceptance metadata =="
+bash "${ROOT}/scripts/verify-operational-todos.sh"
+
 echo "== local env files ignored =="
 (cd "${ROOT}" && git check-ignore wordpress.env .venv-e2e >/dev/null)
 
