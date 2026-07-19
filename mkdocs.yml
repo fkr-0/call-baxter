@@ -121,6 +121,7 @@ nav:
       - CLI: call-baxter/cli.md
       - Daemon API: call-baxter/daemon-api.md
       - Plugin System: call-baxter/plugin-system.md
+      - Sonic Byte Plugin: call-baxter/sonic-byte-plugin.md
       - Schema: call-baxter/schema.md
       - Telegram Plugin: call-baxter/telegram-plugin.md
       - TG Interop: call-baxter/tg-interop.md

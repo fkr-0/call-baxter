@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Added the built-in `call_baxter.plugins.sonic_byte` integration with structured
+  inspect, constrained WAV rendering, and detached or synchronous playback
+  actions for the external `sonic-byte-codec` script.
+
 ## [0.7.0] - 2026-07-19
 
 ### Added

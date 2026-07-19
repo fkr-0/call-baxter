@@ -1,6 +1,11 @@
 plugins:
   - call_baxter.plugins.system
   - call_baxter.plugins.telegram
+  - module: call_baxter.plugins.sonic_byte
+    config:
+      command: sonic-byte-codec
+      detached_playback: true
+      output_dir: /tmp/call-baxter/sonic-byte
 rules_dir: ./rules.d
 schedules:
   - name: heartbeat-demo

@@ -94,3 +94,7 @@ Supported types: `string`, `integer`, `number`, `boolean`, `object`, `array`, `d
 | `call_baxter.plugins.mqtt` | `mqtt.subscribe` | `mqtt.publish` | `mqtt.message.received` |
 | `call_baxter.plugins.caldav` | `caldav.agenda` | `caldav.add_event`, `caldav.add_todo`, `caldav.complete_todo` | `caldav.event.upcoming`, `caldav.event.starting_soon` |
 | `call_baxter.plugins.zrok` | — | `zrok.run` | — |
+| `call_baxter.plugins.sonic_byte` | — | `sonic_byte.inspect`, `sonic_byte.render`, `sonic_byte.play` | — |
+
+See [Sonic Byte plugin](sonic-byte-plugin.md) for secure command configuration,
+sound-design options, and complete rule examples.

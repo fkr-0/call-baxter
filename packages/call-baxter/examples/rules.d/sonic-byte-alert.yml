@@ -1,0 +1,12 @@
+id: sonic-byte-heartbeat-alert
+enabled: false
+match:
+  source: system
+  kind: system.heartbeat
+actions:
+  - kind: sonic_byte.play
+    args:
+      payload: ["0xAB"]
+      root: C3
+      waveform: fm
+      space: room
