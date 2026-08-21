@@ -79,3 +79,17 @@ does not enable Home Control.
 The accompanying `infra/rules.d/home-control-*.yml` rules return Telegram inline
 keyboards and revalidate authorization on callback presses. Destructive operations
 remain user-bound, expiring, single-use confirmations.
+
+## Build the Home Control image
+
+Docker Routes consumes a local image named `call-baxter:home-control`. Build it
+from this checkout before applying the Home Control VPS role:
+
+```bash
+./scripts/build-home-control-image.sh
+```
+
+The image carries the capability label
+`dev.fkr.call-baxter.capability.telegram-edit-message=1`. Docker Routes checks
+that label before changing the deployed Telegram rules, so an older image
+cannot be combined with callback rules that require in-place message editing.
