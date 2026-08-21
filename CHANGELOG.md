@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Added operator-focused `tg chat stats`, `tg callback audit`, and `tg export`
+  commands for response-time/activity analytics, callback-to-source audit trails,
+  and chronological Markdown conversation/thread exports from the projection DB.
+
 ### Fixed
 
 - Made the infrastructure verification gate independent of ambient PyYAML installs,

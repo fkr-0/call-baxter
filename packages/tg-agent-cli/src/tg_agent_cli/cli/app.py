@@ -23,6 +23,7 @@ from ..services.actions import ActionQueryService, ActionService
 from ..services.callbacks import CallbackQueryService
 from ..services.media import MediaQueryService
 from ..services.messages import MessageQueryService
+from ..services.operator_tools import OperatorQueryService
 from ..services.polling import HookRegistry, PollingService
 from ..services.status import StatusService
 from ..services.updates import UpdateQueryService
@@ -191,6 +192,33 @@ class ChatsGroup(BaseModel):
 
 
 # ============================================================================
+# Chat Operator Commands
+# ============================================================================
+
+
+class ChatStatsCommand(BaseModel):
+    """Show message, callback, activity, and response-time stats for one chat."""
+
+    chat_ref: CliPositionalArg[str] = Field(description="Reference ID of the chat")
+
+    def cli_cmd(self) -> None:
+        ctx = get_cli_context()
+        result = OperatorQueryService(ctx.db).chat_stats(self.chat_ref)
+        print(render_auto(result, ctx.settings.output_format))
+
+
+class ChatGroup(BaseModel):
+    """Inspect operator-oriented analytics for one Telegram chat."""
+
+    stats: CliSubCommand[ChatStatsCommand] = Field(
+        description="Show message counts, response times, and active hours"
+    )
+
+    def cli_cmd(self) -> None:
+        CliApp.run_subcommand(self)
+
+
+# ============================================================================
 # Message Commands
 # ============================================================================
 
@@ -345,6 +373,35 @@ class CallbacksGroup(BaseModel):
     )
     show: CliSubCommand[CallbacksShowCommand] = Field(
         description="Show details of a specific callback query"
+    )
+
+    def cli_cmd(self) -> None:
+        CliApp.run_subcommand(self)
+
+
+# ============================================================================
+# Callback Operator Commands
+# ============================================================================
+
+
+class CallbackAuditCommand(BaseModel):
+    """Trace a callback query to its actor, source message, and ack actions."""
+
+    callback_ref: CliPositionalArg[str] = Field(
+        description="Reference ID of the callback"
+    )
+
+    def cli_cmd(self) -> None:
+        ctx = get_cli_context()
+        result = OperatorQueryService(ctx.db).callback_audit(self.callback_ref)
+        print(render_auto(result, ctx.settings.output_format))
+
+
+class CallbackGroup(BaseModel):
+    """Inspect one callback query as an operator audit trail."""
+
+    audit: CliSubCommand[CallbackAuditCommand] = Field(
+        description="Trace a callback to its source message and actions"
     )
 
     def cli_cmd(self) -> None:
@@ -609,6 +666,35 @@ class AckCommand(BaseModel):
             self.callback_ref, self.text, self.alert
         )
         print(render_auto(result, ctx.settings.output_format))
+
+
+# ============================================================================
+# Conversation Export
+# ============================================================================
+
+
+class ExportCommand(BaseModel):
+    """Export a chat or forum thread as chronological Markdown."""
+
+    chat_ref: CliPositionalArg[str] = Field(description="Reference ID of the chat")
+    thread_id: int | None = Field(default=None, description="Optional forum thread ID")
+    limit: int = Field(default=1000, description="Maximum messages to export")
+    output: str | None = Field(default=None, description="Optional Markdown output path")
+
+    def cli_cmd(self) -> None:
+        ctx = get_cli_context()
+        markdown = OperatorQueryService(ctx.db).export_markdown(
+            self.chat_ref,
+            thread_id=self.thread_id,
+            limit=self.limit,
+        )
+        if self.output is None:
+            print(markdown, end="")
+            return
+        path = Path(self.output)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(markdown, encoding="utf-8")
+        print(path)
 
 
 # ============================================================================
@@ -894,10 +980,12 @@ class TgCliSettings(BaseSettings):
     status: CliSubCommand[StatusCommand]
     webhook: CliSubCommand[WebhookGroup]
     chats: CliSubCommand[ChatsGroup]
+    chat: CliSubCommand[ChatGroup]
     messages: CliSubCommand[MessagesGroup]
     message: CliSubCommand[MessageGroup]
     updates: CliSubCommand[UpdatesGroup]
     callbacks: CliSubCommand[CallbacksGroup]
+    callback: CliSubCommand[CallbackGroup]
     media: CliSubCommand[MediaGroup]
     actions: CliSubCommand[ActionsGroup]
     ingest: CliSubCommand[IngestGroup]
@@ -905,6 +993,7 @@ class TgCliSettings(BaseSettings):
     reply: CliSubCommand[ReplyCommand]
     react: CliSubCommand[ReactCommand]
     ack: CliSubCommand[AckCommand]
+    export: CliSubCommand[ExportCommand]
     delete: CliSubCommand[DeleteCommand]
     pin: CliSubCommand[PinCommand]
     unpin: CliSubCommand[UnpinCommand]
