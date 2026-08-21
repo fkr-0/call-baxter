@@ -6,13 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-08-22
+
 ### Added
 
 - Added operator-focused `tg chat stats`, `tg callback audit`, and `tg export`
   commands for response-time/activity analytics, callback-to-source audit trails,
   and chronological Markdown conversation/thread exports from the projection DB.
+- Added a Home Control image build helper plus a container capability label that
+  deployment automation can verify before enabling Telegram in-place message edits.
 
 ### Fixed
+
+- Restored structured Telegram `reply_markup` validation and object payload handling,
+  added `telegram.edit_message_text`, and preserved existing inline keyboards when an
+  edit does not explicitly replace `reply_markup`.
+- Made stale or unknown callback-query acknowledgements idempotent while continuing to
+  surface unrelated Telegram API failures, with focused fake-API and regression coverage.
 
 - Made the infrastructure verification gate independent of ambient PyYAML installs,
   so a clean GitHub runner validates the rendered Compose model successfully.
@@ -30,6 +40,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   source archive, allowing safe workflow reruns and offline artifact verification.
 - Added the verified combined documentation PDF to release assets and its checksum to
   the same integrity manifest as the Python distributions.
+
+### Release lineage
+
+- The coordinated version namespace already contains `v0.7.3` at commit `fc9e71a` on a
+  divergent release/origin lineage. There is no `v0.7.2` tag, so this local-main release
+  advances its previous `0.7.1` package metadata directly to `0.7.4` rather than reusing
+  an existing published version.
 
 ## [0.7.3] - 2026-07-19
 
@@ -206,3 +223,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 [0.7.0]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.0
 [0.7.1]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.1
 [0.7.3]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.3
+[0.7.4]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.4

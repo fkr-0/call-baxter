@@ -88,12 +88,12 @@ Use `infra/` only for the minimal Call Baxter + Caddy layout. That image does no
 
 ## TGEX replacement release
 
-Release `v0.7.3` ships `call-baxter`, `tg-agent-cli`, and `cb-wordpress-plugin` as one coordinated replacement for the former TGEX/`telegras2` application.
+Release `v0.7.4` ships `call-baxter`, `tg-agent-cli`, and `cb-wordpress-plugin` as one coordinated replacement for the former TGEX/`telegras2` application.
 
-This release adds secured Telegram Home Control quick actions, production Compose wiring,
-cross-process single-use confirmation guarantees, and complete message/callback runtime
-acceptance coverage. It also validates the built wheels in a clean environment and adds a
-release gate that starts both the minimal and Home Control containers over Unix sockets.
+This patch release adds operator analytics, callback audit trails, and Markdown exports in
+`tg-agent-cli`; hardens Telegram inline-keyboard callback handling and in-place message edits;
+and adds a deployment image capability gate for Home Control. The operational acceptance
+metadata validated in `v0.7.1` remains part of the release verification contract.
 
 The `call-baxter` package installs compatible `telegras` and `telegras2` launchers. Existing webhook and polling deployments can retain the legacy command names, environment aliases, webhook path, `/healthz`, and `/internal/introspection/*` clients while the process runs the Call Baxter runtime.
 
