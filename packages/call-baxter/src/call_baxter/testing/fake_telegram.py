@@ -4,6 +4,9 @@ from __future__ import annotations
 class FakeTelegramApi:
     def __init__(self, *_args, **_kwargs) -> None:
         self.calls: list[dict[str, object]] = []
+        self.sent_messages: list[dict[str, object]] = []
+        self.edited_messages: list[dict[str, object]] = []
+        self.answered_callbacks: list[dict[str, object]] = []
 
     def get_updates(self, *, offset=None, limit=100, timeout=0, allowed_updates=None):
         self.calls.append(
@@ -28,16 +31,49 @@ class FakeTelegramApi:
         ]
 
     def send_message(self, chat_id, text, reply_to_message_id=None, reply_markup=None):
-        return {
+        call = {
+            'chat_id': chat_id,
+            'text': text,
+            'reply_to_message_id': reply_to_message_id,
+            'reply_markup': reply_markup,
+        }
+        self.sent_messages.append(call)
+        result = {
             'message_id': 999,
             'chat': {'id': chat_id},
             'text': text,
             'reply_to_message_id': reply_to_message_id,
             'reply_markup': reply_markup,
         }
+        if reply_markup is not None:
+            result['reply_markup'] = reply_markup
+        return result
+
+    def edit_message_text(self, chat_id, message_id, text, reply_markup=None):
+        call = {
+            'chat_id': chat_id,
+            'message_id': message_id,
+            'text': text,
+            'reply_markup': reply_markup,
+        }
+        self.edited_messages.append(call)
+        result = {
+            'message_id': message_id,
+            'chat': {'id': chat_id},
+            'text': text,
+        }
+        if reply_markup is not None:
+            result['reply_markup'] = reply_markup
+        return result
 
     def answer_callback_query(self, callback_query_id, text=None, show_alert=False):
-        return {'callback_query_id': callback_query_id, 'text': text, 'show_alert': show_alert}
+        call = {
+            'callback_query_id': callback_query_id,
+            'text': text,
+            'show_alert': show_alert,
+        }
+        self.answered_callbacks.append(call)
+        return call
 
     def get_file(self, file_id):
         return {'file_id': file_id, 'file_unique_id': f'uniq-{file_id}', 'file_path': f'documents/{file_id}.bin'}

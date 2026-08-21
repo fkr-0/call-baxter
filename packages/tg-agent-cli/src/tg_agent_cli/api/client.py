@@ -17,6 +17,20 @@ def _validate_text_length(name: str, text: str, *, minimum: int, maximum: int) -
         raise ValueError(f"{name} must contain {minimum}-{maximum} characters")
 
 
+def _coerce_reply_markup(reply_markup: dict[str, Any] | str | None) -> dict[str, Any] | None:
+    if reply_markup is None:
+        return None
+    if isinstance(reply_markup, dict):
+        return reply_markup
+    try:
+        parsed = json.loads(reply_markup)
+    except json.JSONDecodeError as exc:
+        raise ValueError("reply_markup must be valid JSON") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("reply_markup JSON must decode to an object")
+    return parsed
+
+
 class TelegramBotApi:
     def __init__(
         self,
@@ -141,19 +155,29 @@ class TelegramBotApi:
         payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
         if reply_to_message_id is not None:
             payload["reply_parameters"] = {"message_id": reply_to_message_id}
-        if reply_markup is not None:
-            if isinstance(reply_markup, str):
-                try:
-                    parsed_markup = json.loads(reply_markup)
-                except json.JSONDecodeError as exc:
-                    raise ValueError("reply_markup must be valid JSON") from exc
-                if not isinstance(parsed_markup, dict):
-                    raise ValueError("reply_markup JSON must decode to an object")
-                payload["reply_markup"] = parsed_markup
-            else:
-                payload["reply_markup"] = reply_markup
+        normalized_markup = _coerce_reply_markup(reply_markup)
+        if normalized_markup is not None:
+            payload["reply_markup"] = normalized_markup
         result = self._call("sendMessage", payload)
         return self._expect_dict("sendMessage", result)
+
+    def edit_message_text(
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        reply_markup: dict[str, Any] | str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "text": text,
+        }
+        normalized_markup = _coerce_reply_markup(reply_markup)
+        if normalized_markup is not None:
+            payload["reply_markup"] = normalized_markup
+        result = self._call("editMessageText", payload)
+        return self._expect_dict("editMessageText", result)
 
     def send_photo(
         self, chat_id: int, photo: bytes, filename: str, caption: str | None = None

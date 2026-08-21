@@ -21,6 +21,7 @@ def register(registry: Registry, config: dict[str, Any] | None = None) -> None:
     for definition in _event_definitions():
         registry.add_event_type(definition)
     registry.add_action_type(_send_message_definition(), executor=_make_send_message_executor(cfg))
+    registry.add_action_type(_edit_message_definition(), executor=_make_edit_message_executor(cfg))
     registry.add_action_type(_answer_callback_definition(), executor=_make_answer_callback_executor(cfg))
     registry.add_action_type(_persist_update_definition(), executor=_make_persist_update_executor(cfg))
     registry.add_ingress(
@@ -176,6 +177,23 @@ def _answer_callback_definition() -> ActionDefinition:
     )
 
 
+def _edit_message_definition() -> ActionDefinition:
+    return ActionDefinition(
+        kind='telegram.edit_message_text',
+        description='Edit a bot-authored Telegram message in place',
+        expects=ContextSpec(
+            required=[
+                ContextFieldSpec(name='chat_id', type='integer', description='Target chat id'),
+                ContextFieldSpec(name='message_id', type='integer', description='Target message id'),
+                ContextFieldSpec(name='text', type='string', description='Replacement message text'),
+            ],
+            optional=[
+                ContextFieldSpec(name='reply_markup', type='string', description='JSON-encoded InlineKeyboardMarkup'),
+            ],
+        ),
+    )
+
+
 def _persist_update_definition() -> ActionDefinition:
     return ActionDefinition(
         kind='telegram.persist_update',
@@ -292,15 +310,72 @@ def _make_send_message_executor(config: dict[str, Any]):
     return executor
 
 
+def _is_stale_callback_query_error(exc: Exception) -> bool:
+    message = str(exc).casefold()
+    return any(
+        marker in message
+        for marker in (
+            'query is too old',
+            'query id is invalid',
+            'query_id_invalid',
+        )
+    )
+
+
+def _make_edit_message_executor(config: dict[str, Any]):
+    def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
+        api = _build_api(config)
+        try:
+            try:
+                result = api.edit_message_text(
+                    int(action.args['chat_id']),
+                    int(action.args['message_id']),
+                    str(action.args['text']),
+                    reply_markup=action.args.get('reply_markup'),
+                )
+            except Exception as exc:
+                # Repeated taps or a retried update can legitimately render the
+                # same screen twice. Telegram rejects that as an API error even
+                # though the desired state is already present.
+                if 'message is not modified' in str(exc).lower():
+                    return ActionResult(
+                        ok=True,
+                        code='telegram.edit_message_text.unchanged',
+                        outputs={'unchanged': True},
+                    )
+                raise
+            return ActionResult(
+                ok=True,
+                code='telegram.edit_message_text',
+                outputs={'payload': result},
+            )
+        finally:
+            _close_api(api)
+
+    return executor
+
+
 def _make_answer_callback_executor(config: dict[str, Any]):
     def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
         api = _build_api(config)
         try:
-            result = api.answer_callback_query(
-                str(action.args['callback_query_id']),
-                text=str(action.args['text']) if action.args.get('text') is not None else None,
-                show_alert=bool(action.args.get('show_alert', False)),
-            )
+            try:
+                result = api.answer_callback_query(
+                    str(action.args['callback_query_id']),
+                    text=str(action.args['text']) if action.args.get('text') is not None else None,
+                    show_alert=bool(action.args.get('show_alert', False)),
+                )
+            except Exception as exc:
+                if _is_stale_callback_query_error(exc):
+                    return ActionResult(
+                        ok=True,
+                        code='telegram.answer_callback_query.stale',
+                        outputs={
+                            'ignored': True,
+                            'reason': 'stale_or_unknown_callback',
+                        },
+                    )
+                raise
             return ActionResult(ok=True, code='telegram.answer_callback_query', outputs={'payload': result})
         finally:
             _close_api(api)

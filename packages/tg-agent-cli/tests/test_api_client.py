@@ -96,6 +96,53 @@ def test_answer_callback_query_rejects_text_over_telegram_limit() -> None:
         api.close()
 
 
+def test_edit_message_text_preserves_markup_when_reply_markup_is_omitted() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={"ok": True, "result": {"message_id": 7, "chat": {"id": 123}}},
+        )
+
+    with TelegramBotApi(
+        "123:test-token",
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    ) as api:
+        api.edit_message_text(123, 7, "Updated")
+
+    payload = json.loads(requests[0].content)
+    assert payload == {"chat_id": 123, "message_id": 7, "text": "Updated"}
+
+
+def test_edit_message_text_sends_inline_keyboard_as_json_object() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={"ok": True, "result": {"message_id": 7, "chat": {"id": 123}}},
+        )
+
+    with TelegramBotApi(
+        "123:test-token",
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    ) as api:
+        api.edit_message_text(
+            123,
+            7,
+            "Updated",
+            reply_markup='{"inline_keyboard":[[{"text":"Back","callback_data":"back"}]]}',
+        )
+
+    payload = json.loads(requests[0].content)
+    assert payload["reply_markup"] == {
+        "inline_keyboard": [[{"text": "Back", "callback_data": "back"}]]
+    }
+
+
 def test_get_updates_extends_http_timeout_beyond_long_poll_timeout() -> None:
     request_timeouts: list[dict[str, float]] = []
 
