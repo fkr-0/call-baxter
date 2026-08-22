@@ -528,6 +528,14 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @app.post("/v1/policy/events/{event_ref}/replay", tags=["Policy"])
+    def post_policy_replay(event_ref: str) -> dict[str, Any]:
+        """Replay recorded policy evidence without executing actions or mutating state."""
+        try:
+            return policy_read().replay_event(event_ref).model_dump()
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     # ============================================================================
     # Context
     # ============================================================================

@@ -240,6 +240,15 @@ def test_http_runtime_client_maps_endpoints() -> None:
                 200,
                 json={"event_ref": "evt:1", "simulation": True, "historical_replay": False},
             )
+        if request.url.path == "/v1/policy/events/evt:1/replay":
+            return httpx.Response(
+                200,
+                json={
+                    "event_ref": "evt:1",
+                    "historical_replay": True,
+                    "replay_classification": "historical_replay",
+                },
+            )
         if request.url.path == "/v1/ingress/telegram.update":
             return httpx.Response(200, json={"ingress_name": "telegram.update", "emitted_refs": ["evt:1"]})
         if request.url.path == "/v1/pollers/system.heartbeat/run":
@@ -279,6 +288,11 @@ def test_http_runtime_client_maps_endpoints() -> None:
         "simulation": True,
         "historical_replay": False,
     }
+    assert client.replay_policy("evt:1") == {
+        "event_ref": "evt:1",
+        "historical_replay": True,
+        "replay_classification": "historical_replay",
+    }
     assert client.publish_event(event) == {"event_ref": "evt:1", "payload_kind": "telegram.message.new"}
     assert client.execute_action(action) == {"action_ref": "act:1", "payload_kind": "wordpress.create_post"}
     assert client.list_ingress() == [{"name": "telegram.update"}]
@@ -303,6 +317,7 @@ def test_http_runtime_client_maps_endpoints() -> None:
         "limit=10&event_ref=evt%3A1&rule_id=r1&outcome=selected",
     ) in seen
     assert ("POST", "/v1/policy/events/evt:1/simulate", None) in seen
+    assert ("POST", "/v1/policy/events/evt:1/replay", None) in seen
 
     client.close()
     assert client._http_client is None

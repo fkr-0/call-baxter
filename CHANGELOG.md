@@ -24,6 +24,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   rule-set provenance, changed fingerprints are labeled current-policy simulations, and action
   replay remains intentionally unavailable until idempotency and authorization provenance can
   make it safe.
+- Added schema-v6 historical policy evidence for newly recorded decisions: exact nullable
+  selected-rule and action-chain attribution, an explicit policy-evaluator version, and durable
+  pre-decision fixed-window rate-limit inputs. The authenticated policy read service, daemon,
+  client, and CLI can now replay eligible persisted policy decisions with the shared evaluator
+  independently of the mutable live limiter bucket and compare recorded versus recomputed
+  outcomes. Replay fails closed for changed rule fingerprints, legacy/unknown or unsupported
+  evaluator provenance, and incomplete decision evidence. Current-policy simulation remains a
+  separately classified read-only operation, legacy rows keep NULL provenance, and action
+  execution replay remains absent because durable idempotency keys, authorization snapshots,
+  and executor-specific side-effect/retry guarantees are not recorded.
 
 ## [0.7.4] - 2026-08-22
 

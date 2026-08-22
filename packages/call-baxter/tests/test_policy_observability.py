@@ -191,6 +191,8 @@ def test_phase4_event_policy_action_provenance_and_read_only_simulation(tmp_path
     )
     manual = next(action for action in runtime.list_actions() if action["ref"] == manual_ref)
     assert manual["event_ref"] is None
+    assert manual["rule_id"] is None
+    assert manual["action_chain_ref"] is None
 
     before_actions = runtime.db.table_count("actions")
     before_outcomes = runtime.db.table_count("rule_policy_outcomes")
@@ -265,8 +267,16 @@ def test_policy_daemon_and_cli_are_bounded_read_only_control_plane_surfaces(
         assert simulated.json()["simulation"] is True
         assert simulated.json()["historical_replay"] is False
 
+        replayed = client.post(f"/v1/policy/events/{event_ref}/replay")
+        assert replayed.status_code == 200
+        assert replayed.json()["historical_replay"] is True
+        assert replayed.json()["replay_classification"] == "historical_replay"
+        assert replayed.json()["action_replay"] is False
+
         missing = client.post("/v1/policy/events/evt:missing/simulate")
         assert missing.status_code == 404
+        missing_replay = client.post("/v1/policy/events/evt:missing/replay")
+        assert missing_replay.status_code == 404
 
     outcomes_output = run_cli(
         [
@@ -298,6 +308,21 @@ def test_policy_daemon_and_cli_are_bounded_read_only_control_plane_surfaces(
     )
     assert '"simulation": true' in simulation_output
     assert '"historical_replay": false' in simulation_output
+
+    replay_output = run_cli(
+        [
+            "--config-file",
+            str(config_path),
+            "--database-url",
+            str(db_path),
+            "policy",
+            "replay",
+            event_ref,
+        ]
+    )
+    assert '"historical_replay": true' in replay_output
+    assert '"replay_classification": "historical_replay"' in replay_output
+    assert '"action_replay": false' in replay_output
 
 
 def test_phase5_historical_replay_uses_recorded_inputs_and_exact_rule_action_lineage(
@@ -429,6 +454,17 @@ actions:
 
     _write_operator_rule(operator, priority=100)
     runtime.reload()
+    runtime.db.execute(
+        "UPDATE events SET policy_evaluator_version = ? WHERE ref = ?",
+        ("policy-evaluator/999", event_ref),
+    )
+    unsupported = policy.replay_event(event_ref)
+    assert unsupported.historical_replay is False
+    assert unsupported.replay_classification == "unsupported_evaluator"
+    runtime.db.execute(
+        "UPDATE events SET policy_evaluator_version = ? WHERE ref = ?",
+        (POLICY_EVALUATOR_VERSION, event_ref),
+    )
     runtime.db.execute(
         "UPDATE rule_policy_outcomes SET decision_input_json = NULL "
         "WHERE event_ref = ? AND rule_id = ?",

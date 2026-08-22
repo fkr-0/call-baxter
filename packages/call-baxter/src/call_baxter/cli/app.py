@@ -123,14 +123,27 @@ class PolicySimulateCmd(BaseModel):
         print(_format_output(root.client().simulate_policy(self.event_ref)))
 
 
+class PolicyReplayCmd(BaseModel):
+    """Replay durable historical policy evidence without executing actions."""
+
+    event_ref: CliPositionalArg[str] = Field(description="Persisted event ref to replay")
+
+    def cli_cmd(self) -> None:
+        root = get_root_cli()
+        print(_format_output(root.client().replay_policy(self.event_ref)))
+
+
 class PolicyGroup(BaseModel):
-    """Inspect persisted policy decisions and run read-only current-policy simulations."""
+    """Inspect, simulate, and historically replay policy decisions without action replay."""
 
     outcomes: CliSubCommand[PolicyOutcomesCmd] = Field(
         description="List bounded persisted policy outcomes"
     )
     simulate: CliSubCommand[PolicySimulateCmd] = Field(
         description="Simulate a persisted event under current policy"
+    )
+    replay: CliSubCommand[PolicyReplayCmd] = Field(
+        description="Replay durable historical policy evidence for a persisted event"
     )
 
     def cli_cmd(self) -> None:
