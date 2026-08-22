@@ -175,6 +175,8 @@ def test_phase4_event_policy_action_provenance_and_read_only_simulation(tmp_path
         "selected",
         "conflict_skipped",
     ]
+    selected_only = policy.list_outcomes(outcome="selected", limit=1)
+    assert [item["outcome"] for item in selected_only["items"]] == ["selected"]
     assert audit["items"][0]["event"]["rule_set_fingerprint"] == event["rule_set_fingerprint"]
     assert [item["ref"] for item in audit["items"][0]["actions"]] == [
         action["ref"] for action in actions
@@ -260,6 +262,9 @@ def test_policy_daemon_and_cli_are_bounded_read_only_control_plane_surfaces(
         assert simulated.status_code == 200
         assert simulated.json()["simulation"] is True
         assert simulated.json()["historical_replay"] is False
+
+        missing = client.post("/v1/policy/events/evt:missing/simulate")
+        assert missing.status_code == 404
 
     outcomes_output = run_cli(
         [

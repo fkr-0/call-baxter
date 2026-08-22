@@ -74,6 +74,11 @@ def test_read_only_runtime_contracts_match_between_local_client_and_daemon(tmp_p
         ),
         ('events', lambda: {'items': local.list_events()}, lambda: _daemon_payload(daemon, 'get', '/v1/events')),
         ('actions', lambda: {'items': local.list_actions()}, lambda: _daemon_payload(daemon, 'get', '/v1/actions')),
+        (
+            'policy outcomes',
+            local.list_policy_outcomes,
+            lambda: _daemon_payload(daemon, 'get', '/v1/policy/outcomes'),
+        ),
         ('ingress', lambda: {'items': local.list_ingress()}, lambda: _daemon_payload(daemon, 'get', '/v1/ingress')),
         ('pollers', lambda: {'items': local.list_pollers()}, lambda: _daemon_payload(daemon, 'get', '/v1/pollers')),
         ('schedules', lambda: {'items': local.list_schedules()}, lambda: _daemon_payload(daemon, 'get', '/v1/schedules')),

@@ -73,7 +73,7 @@ class PolicyReadService:
         }
 
     def simulate_event(self, event_ref: str) -> PolicySimulationResult:
-        stored = self.db.get_event(event_ref)
+        stored, rate_limit_snapshot = self.db.policy_simulation_snapshot(event_ref)
         if stored is None:
             raise KeyError(f'unknown event: {event_ref}')
         event = EventEnvelope.model_validate(
@@ -102,6 +102,7 @@ class PolicyReadService:
             event,
             active_rules,
             now_iso=str(stored['received_at']),
+            rate_limit_snapshot=rate_limit_snapshot,
         )
         return PolicySimulationResult(
             event_ref=event_ref,

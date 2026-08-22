@@ -210,6 +210,17 @@ def test_http_runtime_client_maps_endpoints() -> None:
             return httpx.Response(200, json={"items": [{"kind": "telegram.message.new"}]})
         if request.url.path == "/v1/actions":
             return httpx.Response(200, json={"items": [{"kind": "wordpress.create_post"}]})
+        if request.url.path == "/v1/policy/outcomes":
+            return httpx.Response(
+                200,
+                json={
+                    "items": [{"event_ref": "evt:1", "rule_id": "r1", "outcome": "selected"}],
+                    "semantics": {
+                        "selected": "policy_admission_only",
+                        "action_status": "execution_result",
+                    },
+                },
+            )
         if request.url.path == "/v1/ingress":
             return httpx.Response(200, json={"items": [{"name": "telegram.update"}]})
         if request.url.path == "/v1/pollers":
@@ -224,6 +235,11 @@ def test_http_runtime_client_maps_endpoints() -> None:
         if request.url.path == "/v1/actions/execute":
             payload = json.loads(request.content.decode())
             return httpx.Response(200, json={"action_ref": "act:1", "payload_kind": payload["kind"]})
+        if request.url.path == "/v1/policy/events/evt:1/simulate":
+            return httpx.Response(
+                200,
+                json={"event_ref": "evt:1", "simulation": True, "historical_replay": False},
+            )
         if request.url.path == "/v1/ingress/telegram.update":
             return httpx.Response(200, json={"ingress_name": "telegram.update", "emitted_refs": ["evt:1"]})
         if request.url.path == "/v1/pollers/system.heartbeat/run":
@@ -255,6 +271,14 @@ def test_http_runtime_client_maps_endpoints() -> None:
     assert client.action_context("wordpress.create_post") == {"kind": "wordpress.create_post"}
     assert client.list_events("telegram.message.new") == [{"kind": "telegram.message.new"}]
     assert client.list_actions("wordpress.create_post") == [{"kind": "wordpress.create_post"}]
+    assert client.list_policy_outcomes(
+        event_ref="evt:1", rule_id="r1", outcome="selected", limit=10
+    )["items"] == [{"event_ref": "evt:1", "rule_id": "r1", "outcome": "selected"}]
+    assert client.simulate_policy("evt:1") == {
+        "event_ref": "evt:1",
+        "simulation": True,
+        "historical_replay": False,
+    }
     assert client.publish_event(event) == {"event_ref": "evt:1", "payload_kind": "telegram.message.new"}
     assert client.execute_action(action) == {"action_ref": "act:1", "payload_kind": "wordpress.create_post"}
     assert client.list_ingress() == [{"name": "telegram.update"}]
@@ -273,6 +297,12 @@ def test_http_runtime_client_maps_endpoints() -> None:
 
     assert ("GET", "/v1/events", "kind=telegram.message.new") in seen
     assert ("GET", "/v1/actions", "kind=wordpress.create_post") in seen
+    assert (
+        "GET",
+        "/v1/policy/outcomes",
+        "limit=10&event_ref=evt%3A1&rule_id=r1&outcome=selected",
+    ) in seen
+    assert ("POST", "/v1/policy/events/evt:1/simulate", None) in seen
 
     client.close()
     assert client._http_client is None

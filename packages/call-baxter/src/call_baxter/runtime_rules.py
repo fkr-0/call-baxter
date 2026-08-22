@@ -16,7 +16,7 @@ from .registry import Registry
 from .rules import ordered_rule_specs, rule_set_fingerprint
 from .runtime_actions import ActionRunner
 from .runtime_validation import validate_payload
-from .store.db import Database
+from .store.db import Database, RateLimitSnapshot
 from .template import render_rule_variables
 
 _MISSING = object()
@@ -132,6 +132,7 @@ class RuleEngine:
         rules: list[RuleSpec],
         *,
         now_iso: str,
+        rate_limit_snapshot: RateLimitSnapshot,
     ) -> tuple[list[str], list[RulePolicyOutcome], list[SimulatedRuleSelection]]:
         matched_rule_ids: list[str] = []
         policy_outcomes: list[RulePolicyOutcome] = []
@@ -141,6 +142,7 @@ class RuleEngine:
             rules,
             rate_limit_mode='inspect',
             now_iso=now_iso,
+            rate_limit_snapshot=rate_limit_snapshot,
         ):
             matched_rule_ids.append(decision.rule.id)
             policy_outcomes.append(decision.outcome)
@@ -160,6 +162,7 @@ class RuleEngine:
         *,
         rate_limit_mode: Literal['consume', 'inspect'],
         now_iso: str,
+        rate_limit_snapshot: RateLimitSnapshot | None = None,
     ) -> Iterator[_PolicyDecision]:
         conflict_winners: dict[str, str] = {}
         for rule in self.ordered_rules(rules):
@@ -217,18 +220,25 @@ class RuleEngine:
                     if event.cancel_propagation:
                         break
                     continue
-                limiter = (
-                    self.db.try_acquire_rule_rate_limit
-                    if rate_limit_mode == 'consume'
-                    else self.db.inspect_rule_rate_limit
-                )
-                rate_decision = limiter(
-                    rule_id=rule.id,
-                    key_value=canonical_key,
-                    max_count=rule.rate_limit.max_count,
-                    window_seconds=rule.rate_limit.window_seconds,
-                    now_iso=now_iso,
-                )
+                if rate_limit_mode == 'consume':
+                    rate_decision = self.db.try_acquire_rule_rate_limit(
+                        rule_id=rule.id,
+                        key_value=canonical_key,
+                        max_count=rule.rate_limit.max_count,
+                        window_seconds=rule.rate_limit.window_seconds,
+                        now_iso=now_iso,
+                    )
+                else:
+                    if rate_limit_snapshot is None:
+                        raise RuntimeError('simulation requires a rate-limit snapshot')
+                    rate_decision = self.db.inspect_rule_rate_limit_snapshot(
+                        rate_limit_snapshot,
+                        rule_id=rule.id,
+                        key_value=canonical_key,
+                        max_count=rule.rate_limit.max_count,
+                        window_seconds=rule.rate_limit.window_seconds,
+                        now_iso=now_iso,
+                    )
                 rate_details = {
                     'key_attr': rule.rate_limit.key_attr,
                     'key_value': canonical_key,

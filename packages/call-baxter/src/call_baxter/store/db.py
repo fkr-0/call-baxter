@@ -15,6 +15,7 @@ from ..refs import make_action_ref, make_event_ref
 
 
 _SCHEMA_INIT_LOCK = Lock()
+RateLimitSnapshot = dict[tuple[str, str], tuple[str, int]]
 
 
 @dataclass(frozen=True)
@@ -193,7 +194,18 @@ class Database:
             params = (kind,)
         sql += ' ORDER BY id ASC'
         rows = self.query_all(sql, params)
-        return [self._event_row(row) for row in rows]
+        return [
+            {
+                'ref': row['ref'],
+                'source': row['source'],
+                'kind': row['kind'],
+                'subject_ref': row['subject_ref'],
+                'occurred_at': row['occurred_at'],
+                'attrs': json.loads(row['attrs_json']),
+                'cancel_propagation': bool(row['cancel_propagation']),
+            }
+            for row in rows
+        ]
 
     def record_action(
         self,
@@ -270,7 +282,6 @@ class Database:
     @staticmethod
     def _rule_rate_limit_window(
         *,
-        max_count: int,
         window_seconds: int,
         now_iso: str,
     ) -> tuple[datetime, str, str]:
@@ -291,24 +302,37 @@ class Database:
         window_seconds: int,
         now_iso: str,
     ) -> RateLimitDecision:
-        _, window_start, _ = self._rule_rate_limit_window(
+        snapshot = self.rule_rate_limit_snapshot()
+        return self.inspect_rule_rate_limit_snapshot(
+            snapshot,
+            rule_id=rule_id,
+            key_value=key_value,
             max_count=max_count,
             window_seconds=window_seconds,
             now_iso=now_iso,
         )
-        row = self.query_one(
-            '''
-            SELECT window_start, count
-            FROM rule_rate_limits
-            WHERE rule_id = ? AND key_value = ?
-            ''',
-            (rule_id, key_value),
+
+    @classmethod
+    def inspect_rule_rate_limit_snapshot(
+        cls,
+        snapshot: RateLimitSnapshot,
+        *,
+        rule_id: str,
+        key_value: str,
+        max_count: int,
+        window_seconds: int,
+        now_iso: str,
+    ) -> RateLimitDecision:
+        _, window_start, _ = cls._rule_rate_limit_window(
+            window_seconds=window_seconds,
+            now_iso=now_iso,
         )
-        if row is None or str(row['window_start']) != window_start:
+        stored = snapshot.get((rule_id, key_value))
+        if stored is None or stored[0] != window_start:
             count = 1
             allowed = True
         else:
-            current_count = int(row['count'])
+            current_count = stored[1]
             allowed = current_count < max_count
             count = current_count + 1 if allowed else current_count
         return RateLimitDecision(
@@ -318,6 +342,50 @@ class Database:
             window_start=window_start,
             window_seconds=window_seconds,
         )
+
+    def rule_rate_limit_snapshot(self) -> RateLimitSnapshot:
+        rows = self.query_all(
+            '''
+            SELECT rule_id, key_value, window_start, count
+            FROM rule_rate_limits
+            ORDER BY rule_id ASC, key_value ASC
+            '''
+        )
+        return {
+            (str(row['rule_id']), str(row['key_value'])): (
+                str(row['window_start']),
+                int(row['count']),
+            )
+            for row in rows
+        }
+
+    def policy_simulation_snapshot(
+        self,
+        event_ref: str,
+    ) -> tuple[dict[str, Any] | None, RateLimitSnapshot]:
+        """Read the event and all limiter state from one SQLite snapshot."""
+        with self.connect() as conn:
+            conn.execute('BEGIN')
+            event_row = conn.execute(
+                'SELECT * FROM events WHERE ref = ?',
+                (event_ref,),
+            ).fetchone()
+            rate_rows = conn.execute(
+                '''
+                SELECT rule_id, key_value, window_start, count
+                FROM rule_rate_limits
+                ORDER BY rule_id ASC, key_value ASC
+                '''
+            ).fetchall()
+        event = None if event_row is None else self._event_row(event_row)
+        snapshot = {
+            (str(row['rule_id']), str(row['key_value'])): (
+                str(row['window_start']),
+                int(row['count']),
+            )
+            for row in rate_rows
+        }
+        return event, snapshot
 
     def try_acquire_rule_rate_limit(
         self,
@@ -330,7 +398,6 @@ class Database:
     ) -> RateLimitDecision:
         current_iso = now_iso or self.now()
         _, window_start, canonical_now = self._rule_rate_limit_window(
-            max_count=max_count,
             window_seconds=window_seconds,
             now_iso=current_iso,
         )

@@ -15,6 +15,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Added deterministic rule priority with lexical rule-id tie-breaking, mutually exclusive
   conflict groups, durable event-attribute keyed fixed-window rate limits, reusable strict
   rule variables with exact-type substitutions, and durable policy-outcome audit records.
+- Added durable event-to-action provenance for rule-triggered top-level and follow-up actions,
+  canonical SHA-256 rule-set fingerprints, bounded policy-outcome/event/action audit queries,
+  and read-only persisted-event simulation against the currently loaded rule set. Simulation
+  reuses the live policy evaluator but never executes actions, records policy outcomes, or
+  mutates rate-limit buckets; matching fingerprints still do not make it historical replay
+  because historical rate-limit bucket state is not versioned. Legacy decisions retain unknown
+  rule-set provenance, changed fingerprints are labeled current-policy simulations, and action
+  replay remains intentionally unavailable until idempotency and authorization provenance can
+  make it safe.
 
 ## [0.7.4] - 2026-08-22
 
