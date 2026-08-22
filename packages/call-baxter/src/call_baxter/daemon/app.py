@@ -20,6 +20,7 @@ from ..config import RuntimeFileConfig
 from ..models import ActionInvocation, EventEnvelope
 from ..rule_validation import dry_run_rule_source, save_rule_draft_source, validate_rule_source
 from ..runtime import RuntimeApp, build_runtime
+from ..runtime_policy import PolicyReadService
 from ..ui import (
     render_dashboard,
     render_rule_detail_page,
@@ -409,6 +410,10 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
         """Get the runtime instance from app state."""
         return app.state.runtime
 
+    def policy_read() -> PolicyReadService:
+        runtime = rt()
+        return PolicyReadService(runtime.db, runtime.state, runtime.rules)
+
     # ============================================================================
     # Read-only UI
     # ============================================================================
@@ -495,6 +500,33 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
         """Save a validated draft rule without activating or reloading it."""
         drafts_dir = Path(config_file).parent / "rule-drafts"
         return save_rule_draft_source(payload.source, drafts_dir, payload.name)
+
+    # ============================================================================
+    # Policy audit and simulation
+    # ============================================================================
+
+    @app.get("/v1/policy/outcomes", tags=["Policy"])
+    def get_policy_outcomes(
+        event_ref: str | None = None,
+        rule_id: str | None = None,
+        outcome: str | None = None,
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> dict[str, Any]:
+        """List bounded policy outcomes correlated with their event and actions."""
+        return policy_read().list_outcomes(
+            event_ref=event_ref,
+            rule_id=rule_id,
+            outcome=outcome,
+            limit=limit,
+        )
+
+    @app.post("/v1/policy/events/{event_ref}/simulate", tags=["Policy"])
+    def post_policy_simulation(event_ref: str) -> dict[str, Any]:
+        """Simulate one persisted event against current policy without side effects."""
+        try:
+            return policy_read().simulate_event(event_ref).model_dump()
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     # ============================================================================
     # Context

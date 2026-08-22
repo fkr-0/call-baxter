@@ -10,6 +10,7 @@ import httpx
 from .config import RuntimeFileConfig
 from .models import ActionInvocation, EventEnvelope
 from .runtime import RuntimeApp, build_runtime
+from .runtime_policy import PolicyReadService
 
 
 class RuntimeClient(Protocol):
@@ -21,6 +22,15 @@ class RuntimeClient(Protocol):
     def action_context(self, kind: str | None = None) -> Any: ...
     def list_events(self, kind: str | None = None) -> list[dict[str, Any]]: ...
     def list_actions(self, kind: str | None = None) -> list[dict[str, Any]]: ...
+    def list_policy_outcomes(
+        self,
+        *,
+        event_ref: str | None = None,
+        rule_id: str | None = None,
+        outcome: str | None = None,
+        limit: int = 100,
+    ) -> dict[str, Any]: ...
+    def simulate_policy(self, event_ref: str) -> dict[str, Any]: ...
     def publish_event(self, event: EventEnvelope) -> dict[str, Any]: ...
     def execute_action(self, action: ActionInvocation) -> dict[str, Any]: ...
     def list_ingress(self) -> list[dict[str, Any]]: ...
@@ -61,6 +71,32 @@ class LocalRuntimeClient:
 
     def list_actions(self, kind: str | None = None) -> list[dict[str, Any]]:
         return self.runtime.list_actions(kind)
+
+    def list_policy_outcomes(
+        self,
+        *,
+        event_ref: str | None = None,
+        rule_id: str | None = None,
+        outcome: str | None = None,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        return PolicyReadService(
+            self.runtime.db,
+            self.runtime.state,
+            self.runtime.rules,
+        ).list_outcomes(
+            event_ref=event_ref,
+            rule_id=rule_id,
+            outcome=outcome,
+            limit=limit,
+        )
+
+    def simulate_policy(self, event_ref: str) -> dict[str, Any]:
+        return PolicyReadService(
+            self.runtime.db,
+            self.runtime.state,
+            self.runtime.rules,
+        ).simulate_event(event_ref).model_dump()
 
     def publish_event(self, event: EventEnvelope) -> dict[str, Any]:
         return self.runtime.publish_event(event).model_dump()
@@ -166,6 +202,26 @@ class HttpRuntimeClient:
 
     def list_actions(self, kind: str | None = None) -> list[dict[str, Any]]:
         return self._get('/v1/actions', params={'kind': kind} if kind else None)['items']
+
+    def list_policy_outcomes(
+        self,
+        *,
+        event_ref: str | None = None,
+        rule_id: str | None = None,
+        outcome: str | None = None,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {'limit': limit}
+        if event_ref is not None:
+            params['event_ref'] = event_ref
+        if rule_id is not None:
+            params['rule_id'] = rule_id
+        if outcome is not None:
+            params['outcome'] = outcome
+        return self._get('/v1/policy/outcomes', params=params)
+
+    def simulate_policy(self, event_ref: str) -> dict[str, Any]:
+        return self._post(f'/v1/policy/events/{event_ref}/simulate')
 
     def publish_event(self, event: EventEnvelope) -> dict[str, Any]:
         return self._post('/v1/events/publish', event.model_dump(mode='json'))

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from pathlib import Path
 
@@ -8,6 +10,23 @@ import yaml
 from .models import RuleLoadResult, RuleSpec
 
 logger = logging.getLogger(__name__)
+
+
+def ordered_rule_specs(rules: list[RuleSpec]) -> list[RuleSpec]:
+    """Return the canonical runtime policy order."""
+    return sorted(rules, key=lambda rule: (-rule.priority, rule.id))
+
+
+def rule_set_fingerprint(rules: list[RuleSpec]) -> str:
+    """Fingerprint normalized active rule content and runtime order deterministically."""
+    normalized = [rule.model_dump(mode='json') for rule in ordered_rule_specs(rules)]
+    canonical = json.dumps(
+        normalized,
+        sort_keys=True,
+        separators=(',', ':'),
+        ensure_ascii=False,
+    ).encode('utf-8')
+    return f'sha256:{hashlib.sha256(canonical).hexdigest()}'
 
 
 def load_rules(

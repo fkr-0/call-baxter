@@ -85,6 +85,54 @@ class PluginsGroup(BaseModel):
 
 
 # ============================================================================
+# Policy Audit Commands
+# ============================================================================
+
+
+class PolicyOutcomesCmd(BaseModel):
+    """List bounded policy decisions with persisted event/action correlation."""
+
+    event_ref: str | None = Field(default=None, description="Filter by persisted event ref")
+    rule_id: str | None = Field(default=None, description="Filter by rule id")
+    outcome: str | None = Field(default=None, description="Filter by policy outcome")
+    limit: int = Field(default=100, ge=1, le=500, description="Maximum outcomes to return")
+
+    def cli_cmd(self) -> None:
+        root = get_root_cli()
+        result = root.client().list_policy_outcomes(
+            event_ref=self.event_ref,
+            rule_id=self.rule_id,
+            outcome=self.outcome,
+            limit=self.limit,
+        )
+        print(_format_output(result))
+
+
+class PolicySimulateCmd(BaseModel):
+    """Simulate a persisted event under current policy without executing actions."""
+
+    event_ref: CliPositionalArg[str] = Field(description="Persisted event ref to simulate")
+
+    def cli_cmd(self) -> None:
+        root = get_root_cli()
+        print(_format_output(root.client().simulate_policy(self.event_ref)))
+
+
+class PolicyGroup(BaseModel):
+    """Inspect persisted policy decisions and run read-only current-policy simulations."""
+
+    outcomes: CliSubCommand[PolicyOutcomesCmd] = Field(
+        description="List bounded persisted policy outcomes"
+    )
+    simulate: CliSubCommand[PolicySimulateCmd] = Field(
+        description="Simulate a persisted event under current policy"
+    )
+
+    def cli_cmd(self) -> None:
+        CliApp.run_subcommand(self)
+
+
+# ============================================================================
 # Rule Commands
 # ============================================================================
 
@@ -498,6 +546,9 @@ class CallbackCli(BaseSettings, cli_parse_args=True):
     )
     rules: CliSubCommand[RulesGroup] = Field(
         description="Manage rules - list active rules"
+    )
+    policy: CliSubCommand[PolicyGroup] = Field(
+        description="Inspect policy outcomes and run read-only simulations"
     )
     context: CliSubCommand[ContextGroup] = Field(
         description="Query available contexts - event and action data"

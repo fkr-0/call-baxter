@@ -21,12 +21,14 @@ class ActionRunner:
         event: EventEnvelope,
         registry: Registry,
         variables: dict[str, Any] | None = None,
+        event_ref: str | None = None,
     ) -> tuple[list[str], bool]:
         return self._run_chain(
             action,
             event,
             registry,
             variables=variables,
+            event_ref=event_ref,
             parent_result=None,
         )
 
@@ -37,6 +39,7 @@ class ActionRunner:
         registry: Registry,
         *,
         variables: dict[str, Any] | None,
+        event_ref: str | None,
         parent_result: ActionResult | None,
     ) -> tuple[list[str], bool]:
         refs: list[str] = []
@@ -50,7 +53,12 @@ class ActionRunner:
                 )
             }
         )
-        action_ref, result = self.execute(rendered, event=event, registry=registry)
+        action_ref, result = self.execute(
+            rendered,
+            event=event,
+            registry=registry,
+            event_ref=event_ref,
+        )
         refs.append(action_ref)
         chain_ok = result.ok
         for follow_up in (rendered.on_success if result.ok else rendered.on_error):
@@ -59,20 +67,33 @@ class ActionRunner:
                 event,
                 registry,
                 variables=variables,
+                event_ref=event_ref,
                 parent_result=result,
             )
             refs.extend(follow_refs)
             chain_ok = chain_ok and follow_ok
         return refs, chain_ok
 
-    def execute(self, action: ActionInvocation, event: EventEnvelope | None, registry: Registry) -> tuple[str, ActionResult]:
+    def execute(
+        self,
+        action: ActionInvocation,
+        event: EventEnvelope | None,
+        registry: Registry,
+        *,
+        event_ref: str | None = None,
+    ) -> tuple[str, ActionResult]:
         definition = registry.action_definitions.get(action.kind)
         if definition is None:
             raise KeyError(f'unknown action kind: {action.kind}')
         errors = validate_payload(definition.expects, action.args)
         if errors:
             raise ValueError('; '.join(errors))
-        action_ref = self.db.record_action(action.kind, action.subject_ref or (event.subject_ref if event else None), action.args)
+        action_ref = self.db.record_action(
+            action.kind,
+            action.subject_ref or (event.subject_ref if event else None),
+            action.args,
+            event_ref=event_ref,
+        )
         executor = registry.action_executors.get(action.kind)
         if executor is None:
             result = ActionResult(ok=True, code='dry-run', message='no executor registered', outputs={'action_ref': action_ref})

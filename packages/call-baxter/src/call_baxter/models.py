@@ -192,6 +192,26 @@ class RulePolicyOutcome(BaseModel):
     details: dict[str, Any] = Field(default_factory=dict)
 
 
+class SimulatedRuleSelection(BaseModel):
+    rule_id: str
+    action_kinds: list[str] = Field(default_factory=list)
+
+
+class PolicySimulationResult(BaseModel):
+    simulation: Literal[True] = True
+    simulation_scope: Literal['current_policy'] = 'current_policy'
+    historical_replay: Literal[False] = False
+    event_ref: str
+    recorded_rule_set_fingerprint: str | None = None
+    active_rule_set_fingerprint: str
+    provenance_status: Literal['known_same', 'known_changed', 'legacy_unknown']
+    historical_replay_blocker: str
+    rate_limit_state: Literal['read_only_current_snapshot'] = 'read_only_current_snapshot'
+    matched_rule_ids: list[str] = Field(default_factory=list)
+    policy_outcomes: list[RulePolicyOutcome] = Field(default_factory=list)
+    selected_rules: list[SimulatedRuleSelection] = Field(default_factory=list)
+
+
 class ScheduleSpec(BaseModel):
     name: str = Field(min_length=1)
     poller: str = Field(min_length=1)

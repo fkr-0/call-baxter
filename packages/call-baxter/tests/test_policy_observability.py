@@ -1,0 +1,293 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+import pytest
+
+from call_baxter.cli.app import run_cli
+from call_baxter.config import RuntimeFileConfig
+from call_baxter.daemon.app import create_app
+from call_baxter.models import ActionInvocation, RuleSpec
+from call_baxter.rules import rule_set_fingerprint
+from call_baxter.runtime import build_runtime
+from call_baxter.runtime_policy import PolicyReadService
+
+
+def _structured_callback(update_id: int, callback_id: str) -> dict[str, object]:
+    return {
+        "update_id": update_id,
+        "callback_query": {
+            "id": callback_id,
+            "chat_instance": "ci-1",
+            "data": "cbx1|c|release-074|approve|agent.release",
+            "from": {"id": 42, "is_bot": False, "first_name": "Alice"},
+            "message": {
+                "message_id": 9002,
+                "date": 1710000001,
+                "chat": {
+                    "id": -1001234567890,
+                    "type": "supergroup",
+                    "title": "Ops",
+                },
+            },
+        },
+    }
+
+
+def _write_operator_rule(path: Path, *, priority: int = 100) -> None:
+    path.write_text(
+        f"""
+id: operator-confirm
+priority: {priority}
+conflict_group: callback-operator-response
+match:
+  source: telegram
+  kind: telegram.callback_query.new
+  attrs:
+    interaction_kind: confirmation
+    interaction_action: approve
+variables:
+  chat: "{{{{ event.attrs.chat_id }}}}"
+  correlation: "{{{{ event.attrs.correlation_id }}}}"
+rate_limit:
+  key_attr: chat_id
+  max_count: 2
+  window_seconds: 60
+actions:
+  - kind: telegram.request_confirmation
+    args:
+      chat_id: "{{{{ vars.chat }}}}"
+      text: "Confirm follow-up for {{{{ vars.correlation }}}}"
+      correlation_id: "{{{{ vars.correlation }}}}"
+      source: agent.release
+      default_action: reject
+    on_success:
+      - kind: log.write
+        args:
+          message: "confirmation request accepted: {{{{ result.code }}}}"
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def _write_runtime(tmp_path: Path) -> tuple[Path, Path, Path]:
+    rules_dir = tmp_path / "rules.d"
+    rules_dir.mkdir()
+    operator = rules_dir / "operator.yml"
+    _write_operator_rule(operator)
+    (rules_dir / "fallback.yml").write_text(
+        """
+id: operator-fallback
+priority: 10
+conflict_group: callback-operator-response
+match:
+  source: telegram
+  kind: telegram.callback_query.new
+  attrs:
+    interaction_kind: confirmation
+    interaction_action: approve
+actions:
+  - kind: log.write
+    args:
+      message: fallback-must-not-fire
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    config_path = tmp_path / "config.yml"
+    config_path.write_text(
+        "\n".join(
+            [
+                "plugins:",
+                "  - call_baxter.plugins.system",
+                "  - module: call_baxter.plugins.telegram",
+                "    config:",
+                "      api_factory: call_baxter.testing.fake_telegram:FakeTelegramApi",
+                f"rules_dir: {rules_dir}",
+                "schedules: []",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    return config_path, operator, tmp_path / "state.db"
+
+
+def test_rule_set_fingerprint_is_canonical_and_invalid_reload_keeps_it(tmp_path: Path) -> None:
+    config_path, operator, db_path = _write_runtime(tmp_path)
+    runtime = build_runtime(RuntimeFileConfig.load(config_path), db_path)
+    _, rules = runtime.state.snapshot()
+
+    before = rule_set_fingerprint(rules)
+    assert before == rule_set_fingerprint(list(reversed(rules)))
+
+    left = RuleSpec.model_validate(
+        {
+            "id": "canonical-dict",
+            "match": {"kind": "system.heartbeat"},
+            "actions": [{"kind": "log.write", "args": {"beta": 2, "alpha": 1}}],
+        }
+    )
+    right = RuleSpec.model_validate(
+        {
+            "id": "canonical-dict",
+            "match": {"kind": "system.heartbeat"},
+            "actions": [{"kind": "log.write", "args": {"alpha": 1, "beta": 2}}],
+        }
+    )
+    assert rule_set_fingerprint([left]) == rule_set_fingerprint([right])
+
+    operator.write_text(
+        operator.read_text(encoding="utf-8").replace("priority: 100", 'priority: "bad"'),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="invalid rule set"):
+        runtime.reload()
+
+    _, still_active = runtime.state.snapshot()
+    assert rule_set_fingerprint(still_active) == before
+
+
+def test_phase4_event_policy_action_provenance_and_read_only_simulation(tmp_path: Path) -> None:
+    config_path, operator, db_path = _write_runtime(tmp_path)
+    runtime = build_runtime(RuntimeFileConfig.load(config_path), db_path)
+    runtime.db.now = lambda: "2026-08-22T20:50:05+00:00"  # type: ignore[method-assign]
+
+    published = runtime.run_ingress(
+        "telegram.update", _structured_callback(41001, "cbq-policy-phase4")
+    )
+    event_ref = published.emitted_refs[0]
+    event = runtime.db.get_event(event_ref)
+    assert event is not None
+    assert event["rule_set_fingerprint"] == rule_set_fingerprint(runtime.state.snapshot()[1])
+
+    actions = runtime.list_actions()
+    assert [action["kind"] for action in actions] == [
+        "telegram.request_confirmation",
+        "log.write",
+    ]
+    assert [action["event_ref"] for action in actions] == [event_ref, event_ref]
+
+    policy = PolicyReadService(runtime.db, runtime.state, runtime.rules)
+    audit = policy.list_outcomes(event_ref=event_ref, limit=10)
+    assert [item["outcome"] for item in audit["items"]] == [
+        "selected",
+        "conflict_skipped",
+    ]
+    assert audit["items"][0]["event"]["rule_set_fingerprint"] == event["rule_set_fingerprint"]
+    assert [item["ref"] for item in audit["items"][0]["actions"]] == [
+        action["ref"] for action in actions
+    ]
+    assert audit["semantics"]["selected"] == "policy_admission_only"
+    assert audit["semantics"]["action_status"] == "execution_result"
+
+    manual_ref, _ = runtime.execute_action(
+        ActionInvocation(kind="log.write", args={"message": "manual audit action"})
+    )
+    manual = next(action for action in runtime.list_actions() if action["ref"] == manual_ref)
+    assert manual["event_ref"] is None
+
+    before_actions = runtime.db.table_count("actions")
+    before_outcomes = runtime.db.table_count("rule_policy_outcomes")
+    before_rate_limits = runtime.db.list_rule_rate_limits()
+    first_simulation = policy.simulate_event(event_ref).model_dump()
+    second_simulation = policy.simulate_event(event_ref).model_dump()
+
+    assert second_simulation == first_simulation
+    assert first_simulation["simulation"] is True
+    assert first_simulation["simulation_scope"] == "current_policy"
+    assert first_simulation["historical_replay"] is False
+    assert first_simulation["provenance_status"] == "known_same"
+    assert [item["outcome"] for item in first_simulation["policy_outcomes"]] == [
+        "selected",
+        "conflict_skipped",
+    ]
+    assert runtime.db.table_count("actions") == before_actions
+    assert runtime.db.table_count("rule_policy_outcomes") == before_outcomes
+    assert runtime.db.list_rule_rate_limits() == before_rate_limits
+
+    _write_operator_rule(operator, priority=101)
+    runtime.reload()
+    changed = policy.simulate_event(event_ref)
+    assert changed.provenance_status == "known_changed"
+    assert changed.recorded_rule_set_fingerprint == event["rule_set_fingerprint"]
+    assert changed.active_rule_set_fingerprint != event["rule_set_fingerprint"]
+    assert changed.policy_outcomes[0].details["priority"] == 101
+
+    legacy_ref = runtime.db.record_event(
+        source=event["source"],
+        kind=event["kind"],
+        subject_ref=event["subject_ref"],
+        occurred_at=event["occurred_at"],
+        attrs=event["attrs"],
+        raw_ref=event["raw_ref"],
+        trace_id=event["trace_id"],
+        cancel_propagation=event["cancel_propagation"],
+        received_at=event["received_at"],
+    )
+    legacy = policy.simulate_event(legacy_ref)
+    assert legacy.recorded_rule_set_fingerprint is None
+    assert legacy.provenance_status == "legacy_unknown"
+    assert legacy.historical_replay is False
+
+
+def test_policy_daemon_and_cli_are_bounded_read_only_control_plane_surfaces(
+    tmp_path: Path,
+) -> None:
+    config_path, _, db_path = _write_runtime(tmp_path)
+    runtime = build_runtime(RuntimeFileConfig.load(config_path), db_path)
+    runtime.db.now = lambda: "2026-08-22T20:50:05+00:00"  # type: ignore[method-assign]
+    published = runtime.run_ingress(
+        "telegram.update", _structured_callback(41002, "cbq-policy-control-plane")
+    )
+    event_ref = published.emitted_refs[0]
+
+    app = create_app(str(config_path), str(db_path))
+    with TestClient(app) as client:
+        response = client.get(
+            "/v1/policy/outcomes",
+            params={"event_ref": event_ref, "rule_id": "operator-confirm", "limit": 10},
+        )
+        assert response.status_code == 200
+        assert len(response.json()["items"]) == 1
+        assert response.json()["items"][0]["event_ref"] == event_ref
+
+        rejected_limit = client.get("/v1/policy/outcomes", params={"limit": 501})
+        assert rejected_limit.status_code == 422
+
+        simulated = client.post(f"/v1/policy/events/{event_ref}/simulate")
+        assert simulated.status_code == 200
+        assert simulated.json()["simulation"] is True
+        assert simulated.json()["historical_replay"] is False
+
+    outcomes_output = run_cli(
+        [
+            "--config-file",
+            str(config_path),
+            "--database-url",
+            str(db_path),
+            "policy",
+            "outcomes",
+            "--event-ref",
+            event_ref,
+            "--limit",
+            "10",
+        ]
+    )
+    assert event_ref in outcomes_output
+    assert "policy_admission_only" in outcomes_output
+
+    simulation_output = run_cli(
+        [
+            "--config-file",
+            str(config_path),
+            "--database-url",
+            str(db_path),
+            "policy",
+            "simulate",
+            event_ref,
+        ]
+    )
+    assert '"simulation": true' in simulation_output
+    assert '"historical_replay": false' in simulation_output

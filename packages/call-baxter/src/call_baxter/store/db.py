@@ -38,7 +38,7 @@ def _enable_wal(conn: sqlite3.Connection) -> None:
 
 
 class Database:
-    CURRENT_SCHEMA_VERSION = 4
+    CURRENT_SCHEMA_VERSION = 5
 
     def __init__(self, database_url: str | Path):
         self.path = Path(database_url).expanduser().resolve()
@@ -71,8 +71,38 @@ class Database:
                         f'database schema version {existing_version} is newer than supported '
                         f'version {self.CURRENT_SCHEMA_VERSION}'
                     )
+                self._ensure_column(
+                    conn,
+                    table='events',
+                    column='rule_set_fingerprint',
+                    declaration='TEXT',
+                )
+                self._ensure_column(
+                    conn,
+                    table='actions',
+                    column='event_ref',
+                    declaration='TEXT REFERENCES events(ref) ON DELETE SET NULL',
+                )
                 conn.executescript(schema)
                 conn.execute(f'PRAGMA user_version = {self.CURRENT_SCHEMA_VERSION}')
+
+    @staticmethod
+    def _ensure_column(
+        conn: sqlite3.Connection,
+        *,
+        table: str,
+        column: str,
+        declaration: str,
+    ) -> None:
+        table_row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table,),
+        ).fetchone()
+        if table_row is None:
+            return
+        columns = {str(row['name']) for row in conn.execute(f'PRAGMA table_info({table})')}
+        if column not in columns:
+            conn.execute(f'ALTER TABLE {table} ADD COLUMN {column} {declaration}')
 
     def execute(self, sql: str, params: tuple[Any, ...] = ()) -> int:
         with self.connect() as conn:
@@ -90,12 +120,43 @@ class Database:
     def now(self) -> str:
         return datetime.now(timezone.utc).isoformat()
 
-    def record_event(self, source: str, kind: str, subject_ref: str | None, occurred_at: str, attrs: dict[str, Any], raw_ref: str | None, trace_id: str | None, cancel_propagation: bool = False) -> str:
+    def record_event(
+        self,
+        source: str,
+        kind: str,
+        subject_ref: str | None,
+        occurred_at: str,
+        attrs: dict[str, Any],
+        raw_ref: str | None,
+        trace_id: str | None,
+        cancel_propagation: bool = False,
+        rule_set_fingerprint: str | None = None,
+        received_at: str | None = None,
+    ) -> str:
         pending_ref = f'pending-{uuid4()}'
+        receipt_time = received_at or self.now()
         with self.connect() as conn:
             cursor = conn.execute(
-                'INSERT INTO events (ref, source, kind, subject_ref, occurred_at, attrs_json, raw_ref, trace_id, cancel_propagation, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                (pending_ref, source, kind, subject_ref, occurred_at, json.dumps(attrs), raw_ref, trace_id, 1 if cancel_propagation else 0, self.now()),
+                '''
+                INSERT INTO events (
+                  ref, source, kind, subject_ref, occurred_at, attrs_json,
+                  raw_ref, trace_id, cancel_propagation, received_at,
+                  rule_set_fingerprint
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''',
+                (
+                    pending_ref,
+                    source,
+                    kind,
+                    subject_ref,
+                    occurred_at,
+                    json.dumps(attrs),
+                    raw_ref,
+                    trace_id,
+                    1 if cancel_propagation else 0,
+                    receipt_time,
+                    rule_set_fingerprint,
+                ),
             )
             if cursor.lastrowid is None:
                 raise RuntimeError('event insert did not return a row id')
@@ -103,6 +164,26 @@ class Database:
             ref = make_event_ref(row_id)
             conn.execute('UPDATE events SET ref = ? WHERE id = ?', (ref, row_id))
         return ref
+
+    @staticmethod
+    def _event_row(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            'ref': row['ref'],
+            'source': row['source'],
+            'kind': row['kind'],
+            'subject_ref': row['subject_ref'],
+            'occurred_at': row['occurred_at'],
+            'attrs': json.loads(row['attrs_json']),
+            'raw_ref': row['raw_ref'],
+            'trace_id': row['trace_id'],
+            'cancel_propagation': bool(row['cancel_propagation']),
+            'received_at': row['received_at'],
+            'rule_set_fingerprint': row['rule_set_fingerprint'],
+        }
+
+    def get_event(self, event_ref: str) -> dict[str, Any] | None:
+        row = self.query_one('SELECT * FROM events WHERE ref = ?', (event_ref,))
+        return None if row is None else self._event_row(row)
 
     def list_events(self, kind: str | None = None) -> list[dict[str, Any]]:
         sql = 'SELECT * FROM events'
@@ -112,25 +193,33 @@ class Database:
             params = (kind,)
         sql += ' ORDER BY id ASC'
         rows = self.query_all(sql, params)
-        return [
-            {
-                'ref': row['ref'],
-                'source': row['source'],
-                'kind': row['kind'],
-                'subject_ref': row['subject_ref'],
-                'occurred_at': row['occurred_at'],
-                'attrs': json.loads(row['attrs_json']),
-                'cancel_propagation': bool(row['cancel_propagation']),
-            }
-            for row in rows
-        ]
+        return [self._event_row(row) for row in rows]
 
-    def record_action(self, kind: str, subject_ref: str | None, args: dict[str, Any]) -> str:
+    def record_action(
+        self,
+        kind: str,
+        subject_ref: str | None,
+        args: dict[str, Any],
+        *,
+        event_ref: str | None = None,
+    ) -> str:
         pending_ref = f'pending-{uuid4()}'
         with self.connect() as conn:
             cursor = conn.execute(
-                'INSERT INTO actions (ref, kind, subject_ref, args_json, status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-                (pending_ref, kind, subject_ref, json.dumps(args), 'running', self.now()),
+                '''
+                INSERT INTO actions (
+                  ref, kind, subject_ref, args_json, status, created_at, event_ref
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ''',
+                (
+                    pending_ref,
+                    kind,
+                    subject_ref,
+                    json.dumps(args),
+                    'running',
+                    self.now(),
+                    event_ref,
+                ),
             )
             if cursor.lastrowid is None:
                 raise RuntimeError('action insert did not return a row id')
@@ -145,19 +234,31 @@ class Database:
             (status, json.dumps(result) if result is not None else None, error, self.now(), ref),
         )
 
-    def list_actions(self, kind: str | None = None) -> list[dict[str, Any]]:
+    def list_actions(
+        self,
+        kind: str | None = None,
+        *,
+        event_ref: str | None = None,
+    ) -> list[dict[str, Any]]:
         sql = 'SELECT * FROM actions'
-        params: tuple[Any, ...] = ()
+        clauses: list[str] = []
+        params: list[Any] = []
         if kind is not None:
-            sql += ' WHERE kind = ?'
-            params = (kind,)
+            clauses.append('kind = ?')
+            params.append(kind)
+        if event_ref is not None:
+            clauses.append('event_ref = ?')
+            params.append(event_ref)
+        if clauses:
+            sql += ' WHERE ' + ' AND '.join(clauses)
         sql += ' ORDER BY id ASC'
-        rows = self.query_all(sql, params)
+        rows = self.query_all(sql, tuple(params))
         return [
             {
                 'ref': row['ref'],
                 'kind': row['kind'],
                 'subject_ref': row['subject_ref'],
+                'event_ref': row['event_ref'],
                 'status': row['status'],
                 'args': json.loads(row['args_json']),
                 'result': json.loads(row['result_json']) if row['result_json'] else None,
@@ -165,6 +266,58 @@ class Database:
             }
             for row in rows
         ]
+
+    @staticmethod
+    def _rule_rate_limit_window(
+        *,
+        max_count: int,
+        window_seconds: int,
+        now_iso: str,
+    ) -> tuple[datetime, str, str]:
+        now = datetime.fromisoformat(now_iso)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        now = now.astimezone(timezone.utc)
+        bucket_epoch = int(now.timestamp()) // window_seconds * window_seconds
+        window_start = datetime.fromtimestamp(bucket_epoch, tz=timezone.utc).isoformat()
+        return now, window_start, now.isoformat()
+
+    def inspect_rule_rate_limit(
+        self,
+        *,
+        rule_id: str,
+        key_value: str,
+        max_count: int,
+        window_seconds: int,
+        now_iso: str,
+    ) -> RateLimitDecision:
+        _, window_start, _ = self._rule_rate_limit_window(
+            max_count=max_count,
+            window_seconds=window_seconds,
+            now_iso=now_iso,
+        )
+        row = self.query_one(
+            '''
+            SELECT window_start, count
+            FROM rule_rate_limits
+            WHERE rule_id = ? AND key_value = ?
+            ''',
+            (rule_id, key_value),
+        )
+        if row is None or str(row['window_start']) != window_start:
+            count = 1
+            allowed = True
+        else:
+            current_count = int(row['count'])
+            allowed = current_count < max_count
+            count = current_count + 1 if allowed else current_count
+        return RateLimitDecision(
+            allowed=allowed,
+            count=count,
+            limit=max_count,
+            window_start=window_start,
+            window_seconds=window_seconds,
+        )
 
     def try_acquire_rule_rate_limit(
         self,
@@ -176,13 +329,11 @@ class Database:
         now_iso: str | None = None,
     ) -> RateLimitDecision:
         current_iso = now_iso or self.now()
-        now = datetime.fromisoformat(current_iso)
-        if now.tzinfo is None:
-            now = now.replace(tzinfo=timezone.utc)
-        now = now.astimezone(timezone.utc)
-        bucket_epoch = int(now.timestamp()) // window_seconds * window_seconds
-        window_start = datetime.fromtimestamp(bucket_epoch, tz=timezone.utc).isoformat()
-        canonical_now = now.isoformat()
+        _, window_start, canonical_now = self._rule_rate_limit_window(
+            max_count=max_count,
+            window_seconds=window_seconds,
+            now_iso=current_iso,
+        )
         with self.connect() as conn:
             conn.execute('BEGIN IMMEDIATE')
             row = conn.execute(
@@ -269,14 +420,32 @@ class Database:
     def list_rule_policy_outcomes(
         self,
         event_ref: str | None = None,
+        *,
+        rule_id: str | None = None,
+        outcome: str | None = None,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         sql = 'SELECT * FROM rule_policy_outcomes'
-        params: tuple[Any, ...] = ()
+        clauses: list[str] = []
+        params: list[Any] = []
         if event_ref is not None:
-            sql += ' WHERE event_ref = ?'
-            params = (event_ref,)
+            clauses.append('event_ref = ?')
+            params.append(event_ref)
+        if rule_id is not None:
+            clauses.append('rule_id = ?')
+            params.append(rule_id)
+        if outcome is not None:
+            clauses.append('outcome = ?')
+            params.append(outcome)
+        if clauses:
+            sql += ' WHERE ' + ' AND '.join(clauses)
         sql += ' ORDER BY id ASC'
-        rows = self.query_all(sql, params)
+        if limit is not None:
+            if not 1 <= limit <= 500:
+                raise ValueError('policy outcome limit must be between 1 and 500')
+            sql += ' LIMIT ?'
+            params.append(limit)
+        rows = self.query_all(sql, tuple(params))
         return [
             {
                 'event_ref': row['event_ref'],
