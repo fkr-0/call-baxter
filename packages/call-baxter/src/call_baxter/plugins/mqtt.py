@@ -6,10 +6,18 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..dsl import PluginBuilder
-from ..models import ActionInvocation, ActionResult, EventEnvelope
+from ..models import ActionExecutionContract, ActionInvocation, ActionResult, EventEnvelope
 from ..registry import Registry
 
 plugin = PluginBuilder("mqtt")
+
+_PUBLISH_CONTRACT = ActionExecutionContract(
+    replay_safety="non_idempotent",
+    side_effect_scope="external",
+    authorization_scope="runtime_external",
+    idempotency="unsupported",
+    retry_safety="unsafe",
+)
 
 
 @plugin.event("mqtt.message.received",
@@ -26,7 +34,8 @@ def poll_mqtt(config: dict[str, Any]) -> list[EventEnvelope]:
 
 @plugin.action("mqtt.publish",
                description="Publish a message to an MQTT topic",
-               expects={"topic": "string", "payload": "string", "qos?": "integer"})
+               expects={"topic": "string", "payload": "string", "qos?": "integer"},
+               execution_contract=_PUBLISH_CONTRACT)
 def mqtt_publish(plugin_config: dict, action: ActionInvocation, _runtime) -> ActionResult:
     topic = str(action.args["topic"])
     payload = str(action.args["payload"])

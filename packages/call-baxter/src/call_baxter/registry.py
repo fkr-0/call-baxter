@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from .models import ActionDefinition, ActionInvocation, ActionResult, EventDefinition, EventEnvelope, IngressDefinition, PollerDefinition
+from .models import ActionDefinition, ActionExecutionContract, ActionInvocation, ActionResult, EventDefinition, EventEnvelope, IngressDefinition, PollerDefinition
 
 
 class RuntimeContext(Protocol):
@@ -20,6 +20,7 @@ class Registry:
         self.event_definitions: dict[str, EventDefinition] = {}
         self.action_definitions: dict[str, ActionDefinition] = {}
         self.action_executors: dict[str, ActionExecutor] = {}
+        self.action_execution_contracts: dict[str, ActionExecutionContract] = {}
         self.ingress_definitions: dict[str, IngressDefinition] = {}
         self.ingress_handlers: dict[str, IngressHandler] = {}
         self.poller_definitions: dict[str, PollerDefinition] = {}
@@ -30,9 +31,18 @@ class Registry:
         self._require_unique(self.event_definitions, definition.kind, 'event kind')
         self.event_definitions[definition.kind] = definition
 
-    def add_action_type(self, definition: ActionDefinition, executor: ActionExecutor | None = None) -> None:
+    def add_action_type(
+        self,
+        definition: ActionDefinition,
+        executor: ActionExecutor | None = None,
+        *,
+        execution_contract: ActionExecutionContract | None = None,
+    ) -> None:
         self._require_unique(self.action_definitions, definition.kind, 'action kind')
         self.action_definitions[definition.kind] = definition
+        self.action_execution_contracts[definition.kind] = (
+            execution_contract or ActionExecutionContract()
+        )
         if executor is not None:
             self.action_executors[definition.kind] = executor
 

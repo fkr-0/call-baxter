@@ -6,10 +6,18 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ..dsl import PluginBuilder
-from ..models import ActionInvocation, ActionResult, EventEnvelope
+from ..models import ActionExecutionContract, ActionInvocation, ActionResult, EventEnvelope
 from ..registry import Registry
 
 plugin = PluginBuilder("caldav")
+
+_EXTERNAL_MUTATION = ActionExecutionContract(
+    replay_safety="non_idempotent",
+    side_effect_scope="external",
+    authorization_scope="runtime_external",
+    idempotency="unsupported",
+    retry_safety="unsafe",
+)
 
 
 @plugin.event("caldav.event.upcoming",
@@ -93,7 +101,7 @@ def poll_agenda(config: dict[str, Any], runtime: Any | None = None) -> list[Even
 @plugin.action("caldav.add_event",
                description="Create a new calendar event via CalDAV",
                expects={"summary": "string", "start": "datetime", "end": "datetime",
-                        "calendar?": "string"})
+                        "calendar?": "string"}, execution_contract=_EXTERNAL_MUTATION)
 def add_event(plugin_config: dict, action: ActionInvocation, _runtime) -> ActionResult:
     caldav = importlib.import_module("caldav")
     args = action.args
@@ -112,7 +120,8 @@ def add_event(plugin_config: dict, action: ActionInvocation, _runtime) -> Action
 
 @plugin.action("caldav.add_todo",
                description="Create a new todo/task via CalDAV",
-               expects={"summary": "string", "due": "datetime", "calendar?": "string"})
+               expects={"summary": "string", "due": "datetime", "calendar?": "string"},
+               execution_contract=_EXTERNAL_MUTATION)
 def add_todo(plugin_config: dict, action: ActionInvocation, _runtime) -> ActionResult:
     caldav = importlib.import_module("caldav")
     args = action.args
@@ -130,7 +139,8 @@ def add_todo(plugin_config: dict, action: ActionInvocation, _runtime) -> ActionR
 
 @plugin.action("caldav.complete_todo",
                description="Mark a CalDAV todo as completed by UID",
-               expects={"uid": "string", "calendar?": "string"})
+               expects={"uid": "string", "calendar?": "string"},
+               execution_contract=_EXTERNAL_MUTATION)
 def complete_todo(plugin_config: dict, action: ActionInvocation, _runtime) -> ActionResult:
     caldav = importlib.import_module("caldav")
     args = action.args

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from ..context import ContextFieldSpec, ContextSpec
-from ..models import ActionDefinition, ActionInvocation, ActionResult, EventDefinition, EventEnvelope, PollerDefinition
+from ..models import ActionDefinition, ActionExecutionContract, ActionInvocation, ActionResult, EventDefinition, EventEnvelope, PollerDefinition
 from ..registry import Registry
 
 
@@ -28,6 +28,13 @@ def register(registry: Registry) -> None:
             ),
         ),
         executor=_exec_log_write,
+        execution_contract=ActionExecutionContract(
+            replay_safety='pure_read_only',
+            side_effect_scope='none',
+            authorization_scope='selected_rule_policy',
+            idempotency='not_required',
+            retry_safety='safe',
+        ),
     )
     registry.add_poller(
         PollerDefinition(name='system.heartbeat', description='Emit a single heartbeat event'),

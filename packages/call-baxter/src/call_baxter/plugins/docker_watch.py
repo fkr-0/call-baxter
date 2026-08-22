@@ -5,10 +5,18 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..dsl import PluginBuilder
-from ..models import ActionInvocation, ActionResult, EventEnvelope
+from ..models import ActionExecutionContract, ActionInvocation, ActionResult, EventEnvelope
 from ..registry import Registry
 
 plugin = PluginBuilder("docker")
+
+_RESTART_CONTRACT = ActionExecutionContract(
+    replay_safety="non_idempotent",
+    side_effect_scope="local",
+    authorization_scope="runtime_local",
+    idempotency="unsupported",
+    retry_safety="unsafe",
+)
 
 
 @plugin.event("docker.container.up",
@@ -26,7 +34,8 @@ def _(): pass  # noqa: F811
 
 @plugin.action("docker.restart",
                description="Restart a Docker container by name or id",
-               expects={"name": "string", "timeout?": "integer"})
+               expects={"name": "string", "timeout?": "integer"},
+               execution_contract=_RESTART_CONTRACT)
 def docker_restart(action: ActionInvocation, _runtime) -> ActionResult:
     import docker
     client = docker.from_env()

@@ -44,6 +44,39 @@ class EventDefinition(BaseModel):
     yields: ContextSpec
 
 
+ACTION_EXECUTOR_CONTRACT_VERSION = 'action-executor-contract/1'
+
+
+class ActionExecutionContract(BaseModel):
+    """Versioned, fail-closed replay-safety declaration for one action executor."""
+
+    model_config = ConfigDict(extra='forbid', frozen=True)
+
+    version: Literal['action-executor-contract/1'] = 'action-executor-contract/1'
+    replay_safety: Literal[
+        'pure_read_only',
+        'locally_idempotent',
+        'externally_idempotent',
+        'non_idempotent',
+        'unknown',
+    ] = 'unknown'
+    side_effect_scope: Literal['none', 'local', 'external', 'unknown'] = 'unknown'
+    authorization_scope: Literal[
+        'selected_rule_policy',
+        'runtime_local',
+        'runtime_external',
+        'unknown',
+    ] = 'unknown'
+    idempotency: Literal[
+        'not_required',
+        'local_durable_key',
+        'external_durable_key',
+        'unsupported',
+        'unknown',
+    ] = 'unknown'
+    retry_safety: Literal['safe', 'unsafe', 'unknown'] = 'unknown'
+
+
 class ActionDefinition(BaseModel):
     kind: str
     description: str

@@ -6,6 +6,7 @@ from typing import Any, cast
 from ..context import ContextFieldSpec, ContextSpec
 from ..models import (
     ActionDefinition,
+    ActionExecutionContract,
     ActionInvocation,
     ActionResult,
     EventDefinition,
@@ -23,18 +24,34 @@ from ..telegram_interactions import (
 )
 
 
+_REMOTE_MUTATION_CONTRACT = ActionExecutionContract(
+    replay_safety="non_idempotent",
+    side_effect_scope="external",
+    authorization_scope="runtime_external",
+    idempotency="unsupported",
+    retry_safety="unsafe",
+)
+_PROJECTION_CONTRACT = ActionExecutionContract(
+    replay_safety="unknown",
+    side_effect_scope="unknown",
+    authorization_scope="runtime_external",
+    idempotency="unknown",
+    retry_safety="unknown",
+)
+
+
 def register(registry: Registry, config: dict[str, Any] | None = None) -> None:
     cfg = config or {}
     for definition in _event_definitions():
         registry.add_event_type(definition)
-    registry.add_action_type(_send_message_definition(), executor=_make_send_message_executor(cfg))
-    registry.add_action_type(_edit_message_definition(), executor=_make_edit_message_executor(cfg))
-    registry.add_action_type(_answer_callback_definition(), executor=_make_answer_callback_executor(cfg))
-    registry.add_action_type(_decision_request_definition(), executor=_make_decision_request_executor(cfg))
-    registry.add_action_type(_confirmation_request_definition(), executor=_make_confirmation_request_executor(cfg))
-    registry.add_action_type(_send_progress_definition(), executor=_make_send_progress_executor(cfg))
-    registry.add_action_type(_update_progress_definition(), executor=_make_update_progress_executor(cfg))
-    registry.add_action_type(_persist_update_definition(), executor=_make_persist_update_executor(cfg))
+    registry.add_action_type(_send_message_definition(), execution_contract=_REMOTE_MUTATION_CONTRACT, executor=_make_send_message_executor(cfg))
+    registry.add_action_type(_edit_message_definition(), execution_contract=_REMOTE_MUTATION_CONTRACT, executor=_make_edit_message_executor(cfg))
+    registry.add_action_type(_answer_callback_definition(), execution_contract=_REMOTE_MUTATION_CONTRACT, executor=_make_answer_callback_executor(cfg))
+    registry.add_action_type(_decision_request_definition(), execution_contract=_REMOTE_MUTATION_CONTRACT, executor=_make_decision_request_executor(cfg))
+    registry.add_action_type(_confirmation_request_definition(), execution_contract=_REMOTE_MUTATION_CONTRACT, executor=_make_confirmation_request_executor(cfg))
+    registry.add_action_type(_send_progress_definition(), execution_contract=_REMOTE_MUTATION_CONTRACT, executor=_make_send_progress_executor(cfg))
+    registry.add_action_type(_update_progress_definition(), execution_contract=_REMOTE_MUTATION_CONTRACT, executor=_make_update_progress_executor(cfg))
+    registry.add_action_type(_persist_update_definition(), execution_contract=_PROJECTION_CONTRACT, executor=_make_persist_update_executor(cfg))
     registry.add_ingress(
         IngressDefinition(name='telegram.update', description='Handle a raw Telegram update from webhook-style ingress'),
         _make_ingress_handler(cfg),

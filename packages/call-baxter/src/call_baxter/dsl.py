@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import Any, TypeGuard
 
 from .context import ContextFieldSpec, ContextSpec, PrimitiveType
-from .models import ActionDefinition, EventDefinition, IngressDefinition, PollerDefinition
+from .models import ActionDefinition, ActionExecutionContract, EventDefinition, IngressDefinition, PollerDefinition
 from .registry import Registry
 
 _VALID_TYPES: set[PrimitiveType] = {"string", "integer", "number", "boolean", "object", "array", "datetime"}
@@ -65,7 +65,7 @@ class PluginBuilder:
     def __init__(self, name: str) -> None:
         self._name = name
         self._events: list[tuple[EventDefinition, Any]] = []
-        self._actions: list[tuple[ActionDefinition, Callable]] = []
+        self._actions: list[tuple[ActionDefinition, Callable, ActionExecutionContract | None]] = []
         self._pollers: list[tuple[PollerDefinition, Callable]] = []
         self._ingress: list[tuple[IngressDefinition, Callable]] = []
 
@@ -93,6 +93,7 @@ class PluginBuilder:
         *,
         description: str,
         expects: dict[str, str] | None = None,
+        execution_contract: ActionExecutionContract | None = None,
     ) -> Callable:
         """Declare an action type. The decorated function is the executor.
 
@@ -106,7 +107,7 @@ class PluginBuilder:
                 description=description,
                 expects=_parse_fields(expects or {}),
             )
-            self._actions.append((defn, fn))
+            self._actions.append((defn, fn, execution_contract))
             return fn
         return decorator
 
@@ -133,9 +134,13 @@ class PluginBuilder:
         cfg = config or {}
         for event_defn, _ in self._events:
             registry.add_event_type(event_defn)
-        for action_defn, fn in self._actions:
+        for action_defn, fn, execution_contract in self._actions:
             executor = _maybe_inject_config(fn, cfg)
-            registry.add_action_type(action_defn, executor=executor)
+            registry.add_action_type(
+                action_defn,
+                executor=executor,
+                execution_contract=execution_contract,
+            )
         for poller_defn, fn in self._pollers:
             registry.add_poller(poller_defn, fn)
         for ingress_defn, fn in self._ingress:

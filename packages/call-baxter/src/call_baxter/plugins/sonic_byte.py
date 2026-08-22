@@ -11,10 +11,25 @@ from threading import Thread
 from typing import Any
 
 from ..dsl import PluginBuilder
-from ..models import ActionInvocation, ActionResult
+from ..models import ActionExecutionContract, ActionInvocation, ActionResult
 from ..registry import Registry
 
 plugin = PluginBuilder("sonic_byte")
+
+_INSPECT_CONTRACT = ActionExecutionContract(
+    replay_safety="unknown",
+    side_effect_scope="unknown",
+    authorization_scope="runtime_local",
+    idempotency="unknown",
+    retry_safety="unknown",
+)
+_LOCAL_MUTATION_CONTRACT = ActionExecutionContract(
+    replay_safety="non_idempotent",
+    side_effect_scope="local",
+    authorization_scope="runtime_local",
+    idempotency="unsupported",
+    retry_safety="unsafe",
+)
 
 _NOTE_RE = re.compile(r"^[A-Ga-g][#b]?-?\d+$")
 _ALLOWED_WAVEFORMS = frozenset({"sine", "triangle", "saw", "square", "pulse", "fm"})
@@ -350,6 +365,7 @@ def _reap_process(child: subprocess.Popen[bytes]) -> None:
     "sonic_byte.inspect",
     description="Inspect a byte payload using sonic-byte-codec and return its lossless musical mapping",
     expects={"payload": "array", "encoding?": "string", "timeout?": "number"},
+    execution_contract=_INSPECT_CONTRACT,
 )
 def inspect_bytes(
     plugin_config: dict[str, Any], action: ActionInvocation, _runtime: Any
@@ -385,6 +401,7 @@ def inspect_bytes(
         "stereo_width?": "number",
         "timeout?": "number",
     },
+    execution_contract=_LOCAL_MUTATION_CONTRACT,
 )
 def render_bytes(
     plugin_config: dict[str, Any], action: ActionInvocation, _runtime: Any
@@ -434,6 +451,7 @@ def render_bytes(
         "wait?": "boolean",
         "timeout?": "number",
     },
+    execution_contract=_LOCAL_MUTATION_CONTRACT,
 )
 def play_bytes(
     plugin_config: dict[str, Any], action: ActionInvocation, _runtime: Any

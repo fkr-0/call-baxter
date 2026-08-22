@@ -7,10 +7,18 @@ from typing import Any
 import httpx
 
 from ..dsl import PluginBuilder
-from ..models import ActionInvocation, ActionResult, EventEnvelope
+from ..models import ActionExecutionContract, ActionInvocation, ActionResult, EventEnvelope
 from ..registry import Registry
 
 plugin = PluginBuilder("http")
+
+_REQUEST_CONTRACT = ActionExecutionContract(
+    replay_safety="unknown",
+    side_effect_scope="external",
+    authorization_scope="runtime_external",
+    idempotency="unknown",
+    retry_safety="unknown",
+)
 
 
 @plugin.event("http.check.ok", description="HTTP health check succeeded",
@@ -25,7 +33,8 @@ def _(): pass  # noqa: F811
 
 @plugin.action("http.request", description="Send an HTTP request and return the response",
                expects={"method": "string", "url": "string", "body?": "string",
-                        "headers?": "object", "timeout?": "number"})
+                        "headers?": "object", "timeout?": "number"},
+               execution_contract=_REQUEST_CONTRACT)
 def http_request(action: ActionInvocation, _runtime) -> ActionResult:
     args = action.args
     resp = httpx.request(
