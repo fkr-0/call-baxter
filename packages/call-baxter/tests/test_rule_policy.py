@@ -271,7 +271,7 @@ actions:
         "source": "agent.release",
         "default_action": "reject",
     }
-    outcomes = runtime.list_rule_policy_outcomes()
+    outcomes = runtime.db.list_rule_policy_outcomes()
     assert [outcome["outcome"] for outcome in outcomes] == [
         "selected",
         "conflict_skipped",
@@ -328,7 +328,7 @@ actions:
     runtime.run_poller("system.heartbeat", {"message": "tick"})
 
     assert runtime.list_actions() == []
-    assert runtime.list_rule_policy_outcomes()[0]["outcome"] == "rate_limit_key_missing"
+    assert runtime.db.list_rule_policy_outcomes()[0]["outcome"] == "rate_limit_key_missing"
 
 
 def test_invalid_rate_limit_key_fails_closed_without_action(tmp_path: Path) -> None:
@@ -375,6 +375,6 @@ actions:
     )
 
     assert runtime.list_actions() == []
-    outcome = runtime.list_rule_policy_outcomes()[0]
+    outcome = runtime.db.list_rule_policy_outcomes()[0]
     assert outcome["outcome"] == "rate_limit_key_invalid"
     assert outcome["details"] == {"key_attr": "routing", "value_type": "list"}

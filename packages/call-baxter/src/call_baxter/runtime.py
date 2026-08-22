@@ -134,12 +134,6 @@ class RuntimeApp:
     def list_actions(self, kind: str | None = None) -> list[dict[str, Any]]:
         return self.db.list_actions(kind=kind)
 
-    def list_rule_policy_outcomes(
-        self,
-        event_ref: str | None = None,
-    ) -> list[dict[str, Any]]:
-        return self.db.list_rule_policy_outcomes(event_ref=event_ref)
-
     def list_rules(self) -> list[dict[str, Any]]:
         return self.state.list_rules()
 
