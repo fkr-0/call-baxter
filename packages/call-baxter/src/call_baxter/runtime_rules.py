@@ -103,8 +103,9 @@ class RuleEngine:
                         variables,
                         event_ref,
                         rule.id,
+                        action_index,
                     )
-                    for action in rule.actions
+                    for action_index, action in enumerate(rule.actions)
                 ]
                 first_error: Exception | None = None
                 for fut in futures:
@@ -118,7 +119,7 @@ class RuleEngine:
                 if first_error is not None:
                     raise first_error
             else:
-                for action in rule.actions:
+                for action_index, action in enumerate(rule.actions):
                     refs, ok = self.actions.run_chain(
                         action,
                         event,
@@ -126,6 +127,7 @@ class RuleEngine:
                         variables,
                         event_ref,
                         rule.id,
+                        action_index,
                     )
                     action_refs.extend(refs)
                     if not ok and rule.stop_on_error:

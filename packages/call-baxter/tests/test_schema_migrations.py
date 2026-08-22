@@ -132,12 +132,13 @@ def test_init_schema_upgrades_v4_provenance_columns_without_inventing_history(tm
     assert "rule_set_fingerprint" in event_columns
     assert "event_ref" in action_columns
     assert "policy_evaluator_version" in event_columns
-    assert {"rule_id", "action_chain_ref"} <= action_columns
+    assert {"rule_id", "action_chain_ref", "rule_action_index"} <= action_columns
     assert db.get_event("evt:legacy")["rule_set_fingerprint"] is None  # type: ignore[index]
     assert db.get_event("evt:legacy")["policy_evaluator_version"] is None  # type: ignore[index]
     assert db.list_actions()[0]["event_ref"] is None
     assert db.list_actions()[0]["rule_id"] is None
     assert db.list_actions()[0]["action_chain_ref"] is None
+    assert db.list_actions()[0]["rule_action_index"] is None
 
 
 def test_init_schema_upgrades_v5_policy_provenance_without_inventing_replay_evidence(tmp_path):
@@ -212,5 +213,6 @@ def test_init_schema_upgrades_v5_policy_provenance_without_inventing_replay_evid
     assert action["event_ref"] == "evt:v5"
     assert action["rule_id"] is None
     assert action["action_chain_ref"] is None
+    assert action["rule_action_index"] is None
     outcome = db.list_rule_policy_outcomes()[0]
     assert outcome["decision_input"] is None

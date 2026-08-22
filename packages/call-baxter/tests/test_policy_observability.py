@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import time
 
 from fastapi.testclient import TestClient
 import pytest
@@ -193,6 +194,7 @@ def test_phase4_event_policy_action_provenance_and_read_only_simulation(tmp_path
     assert manual["event_ref"] is None
     assert manual["rule_id"] is None
     assert manual["action_chain_ref"] is None
+    assert manual["rule_action_index"] is None
 
     before_actions = runtime.db.table_count("actions")
     before_outcomes = runtime.db.table_count("rule_policy_outcomes")
@@ -372,6 +374,7 @@ actions:
     assert actions[0]["action_chain_ref"] == actions[0]["ref"]
     assert actions[1]["action_chain_ref"] == actions[0]["ref"]
     assert actions[2]["action_chain_ref"] == actions[2]["ref"]
+    assert [action["rule_action_index"] for action in actions] == [0, 0, 0]
 
     policy = PolicyReadService(runtime.db, runtime.state, runtime.rules)
     operator_audit = policy.list_outcomes(
@@ -488,3 +491,77 @@ actions:
     legacy = policy.replay_event(legacy_ref)
     assert legacy.historical_replay is False
     assert legacy.replay_classification == "legacy_unknown"
+
+
+def test_exact_rule_action_audit_order_ignores_parallel_insertion_timing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path, operator, db_path = _write_runtime(tmp_path)
+    operator.write_text(
+        """
+id: operator-confirm
+priority: 100
+conflict_group: callback-operator-response
+execution_mode: parallel
+match:
+  source: telegram
+  kind: telegram.callback_query.new
+  attrs:
+    interaction_kind: confirmation
+    interaction_action: approve
+actions:
+  - kind: telegram.request_confirmation
+    args:
+      chat_id: -1001234567890
+      text: parallel-first
+      correlation_id: release-074
+      source: agent.release
+      default_action: reject
+    on_success:
+      - kind: log.write
+        args:
+          message: parallel-first-follow-up
+  - kind: log.write
+    args:
+      message: parallel-second
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    runtime = build_runtime(RuntimeFileConfig.load(config_path), db_path)
+    original_execute = runtime.actions.execute
+
+    def delayed_first_chain(action, *args, **kwargs):
+        if action.kind == "telegram.request_confirmation":
+            time.sleep(0.05)
+        return original_execute(action, *args, **kwargs)
+
+    monkeypatch.setattr(runtime.actions, "execute", delayed_first_chain)
+    published = runtime.run_ingress(
+        "telegram.update", _structured_callback(52001, "cbq-policy-parallel-order")
+    )
+    event_ref = published.emitted_refs[0]
+
+    insertion_order = runtime.list_actions()
+    assert [item["kind"] for item in insertion_order] == [
+        "log.write",
+        "telegram.request_confirmation",
+        "log.write",
+    ]
+
+    audit = PolicyReadService(runtime.db, runtime.state, runtime.rules).list_outcomes(
+        event_ref=event_ref,
+        rule_id="operator-confirm",
+        outcome="selected",
+        limit=10,
+    )["items"][0]["actions"]
+    assert [item["kind"] for item in audit] == [
+        "telegram.request_confirmation",
+        "log.write",
+        "log.write",
+    ]
+    assert [item["rule_action_index"] for item in audit] == [0, 0, 1]
+    assert audit[0]["action_chain_ref"] == audit[0]["ref"]
+    assert audit[1]["action_chain_ref"] == audit[0]["ref"]
+    assert audit[2]["action_chain_ref"] == audit[2]["ref"]

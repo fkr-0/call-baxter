@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS actions (
   event_ref TEXT,
   rule_id TEXT,
   action_chain_ref TEXT,
+  rule_action_index INTEGER,
   FOREIGN KEY (event_ref) REFERENCES events(ref) ON DELETE SET NULL,
   FOREIGN KEY (action_chain_ref) REFERENCES actions(ref) ON DELETE SET NULL
 );

@@ -105,6 +105,12 @@ class Database:
                 )
                 self._ensure_column(
                     conn,
+                    table='actions',
+                    column='rule_action_index',
+                    declaration='INTEGER',
+                )
+                self._ensure_column(
+                    conn,
                     table='rule_policy_outcomes',
                     column='decision_input_json',
                     declaration='TEXT',
@@ -244,6 +250,7 @@ class Database:
         event_ref: str | None = None,
         rule_id: str | None = None,
         action_chain_ref: str | None = None,
+        rule_action_index: int | None = None,
     ) -> str:
         pending_ref = f'pending-{uuid4()}'
         with self.connect() as conn:
@@ -251,8 +258,8 @@ class Database:
                 '''
                 INSERT INTO actions (
                   ref, kind, subject_ref, args_json, status, created_at, event_ref,
-                  rule_id, action_chain_ref
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  rule_id, action_chain_ref, rule_action_index
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ''',
                 (
                     pending_ref,
@@ -264,6 +271,7 @@ class Database:
                     event_ref,
                     rule_id,
                     action_chain_ref,
+                    rule_action_index,
                 ),
             )
             if cursor.lastrowid is None:
@@ -307,7 +315,13 @@ class Database:
             params.append(rule_id)
         if clauses:
             sql += ' WHERE ' + ' AND '.join(clauses)
-        sql += ' ORDER BY id ASC'
+        if rule_id is not None:
+            sql += (
+                ' ORDER BY (rule_action_index IS NULL) ASC, '
+                'rule_action_index ASC, id ASC'
+            )
+        else:
+            sql += ' ORDER BY id ASC'
         if limit is not None:
             if not 1 <= limit <= 500:
                 raise ValueError('action limit must be between 1 and 500')
@@ -322,6 +336,7 @@ class Database:
                 'event_ref': row['event_ref'],
                 'rule_id': row['rule_id'],
                 'action_chain_ref': row['action_chain_ref'],
+                'rule_action_index': row['rule_action_index'],
                 'status': row['status'],
                 'args': json.loads(row['args_json']),
                 'result': json.loads(row['result_json']) if row['result_json'] else None,

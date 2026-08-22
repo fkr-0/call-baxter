@@ -23,6 +23,7 @@ class ActionRunner:
         variables: dict[str, Any] | None = None,
         event_ref: str | None = None,
         rule_id: str | None = None,
+        rule_action_index: int | None = None,
     ) -> tuple[list[str], bool]:
         return self._run_chain(
             action,
@@ -32,6 +33,7 @@ class ActionRunner:
             event_ref=event_ref,
             rule_id=rule_id,
             action_chain_ref=None,
+            rule_action_index=rule_action_index,
             parent_result=None,
         )
 
@@ -45,6 +47,7 @@ class ActionRunner:
         event_ref: str | None,
         rule_id: str | None,
         action_chain_ref: str | None,
+        rule_action_index: int | None,
         parent_result: ActionResult | None,
     ) -> tuple[list[str], bool]:
         refs: list[str] = []
@@ -65,6 +68,7 @@ class ActionRunner:
             event_ref=event_ref,
             rule_id=rule_id,
             action_chain_ref=action_chain_ref,
+            rule_action_index=rule_action_index,
         )
         refs.append(action_ref)
         chain_ok = result.ok
@@ -78,6 +82,7 @@ class ActionRunner:
                 event_ref=event_ref,
                 rule_id=rule_id,
                 action_chain_ref=chain_root,
+                rule_action_index=rule_action_index,
                 parent_result=result,
             )
             refs.extend(follow_refs)
@@ -93,6 +98,7 @@ class ActionRunner:
         event_ref: str | None = None,
         rule_id: str | None = None,
         action_chain_ref: str | None = None,
+        rule_action_index: int | None = None,
     ) -> tuple[str, ActionResult]:
         definition = registry.action_definitions.get(action.kind)
         if definition is None:
@@ -107,6 +113,7 @@ class ActionRunner:
             event_ref=event_ref,
             rule_id=rule_id,
             action_chain_ref=action_chain_ref,
+            rule_action_index=rule_action_index,
         )
         executor = registry.action_executors.get(action.kind)
         if executor is None:

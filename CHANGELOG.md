@@ -25,7 +25,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   replay remains intentionally unavailable until idempotency and authorization provenance can
   make it safe.
 - Added schema-v6 historical policy evidence for newly recorded decisions: exact nullable
-  selected-rule and action-chain attribution, an explicit policy-evaluator version, and durable
+  selected-rule and action-chain attribution, including stable configured chain ordinals so
+  exact-rule audit order is independent of parallel insertion timing, plus an explicit
+  policy-evaluator version and durable
   pre-decision fixed-window rate-limit inputs. The authenticated policy read service, daemon,
   client, and CLI can now replay eligible persisted policy decisions with the shared evaluator
   independently of the mutable live limiter bucket and compare recorded versus recomputed
