@@ -32,6 +32,7 @@ class RuntimeClient(Protocol):
     ) -> dict[str, Any]: ...
     def simulate_policy(self, event_ref: str) -> dict[str, Any]: ...
     def replay_policy(self, event_ref: str) -> dict[str, Any]: ...
+    def action_replay_eligibility(self, event_ref: str, *, limit: int = 100) -> dict[str, Any]: ...
     def publish_event(self, event: EventEnvelope) -> dict[str, Any]: ...
     def execute_action(self, action: ActionInvocation) -> dict[str, Any]: ...
     def list_ingress(self) -> list[dict[str, Any]]: ...
@@ -105,6 +106,18 @@ class LocalRuntimeClient:
             self.runtime.state,
             self.runtime.rules,
         ).replay_event(event_ref).model_dump()
+
+    def action_replay_eligibility(
+        self,
+        event_ref: str,
+        *,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        return PolicyReadService(
+            self.runtime.db,
+            self.runtime.state,
+            self.runtime.rules,
+        ).action_replay_eligibility(event_ref, limit=limit).model_dump()
 
     def publish_event(self, event: EventEnvelope) -> dict[str, Any]:
         return self.runtime.publish_event(event).model_dump()
@@ -233,6 +246,17 @@ class HttpRuntimeClient:
 
     def replay_policy(self, event_ref: str) -> dict[str, Any]:
         return self._post(f'/v1/policy/events/{event_ref}/replay')
+
+    def action_replay_eligibility(
+        self,
+        event_ref: str,
+        *,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        return self._get(
+            f'/v1/policy/events/{event_ref}/action-replay-eligibility',
+            params={'limit': limit},
+        )
 
     def publish_event(self, event: EventEnvelope) -> dict[str, Any]:
         return self._post('/v1/events/publish', event.model_dump(mode='json'))

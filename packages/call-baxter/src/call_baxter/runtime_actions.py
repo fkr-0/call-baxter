@@ -3,7 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .models import ActionInvocation, ActionResult, EventEnvelope
+from .models import (
+    ActionAuthorizationContext,
+    ActionExecutionProvenance,
+    ActionInvocation,
+    ActionResult,
+    EventEnvelope,
+)
 from .registry import Registry
 from .runtime_validation import validate_payload
 from .store.db import Database
@@ -106,6 +112,12 @@ class ActionRunner:
         errors = validate_payload(definition.expects, action.args)
         if errors:
             raise ValueError('; '.join(errors))
+        execution_provenance = self._execution_provenance(
+            action.kind,
+            event_ref=event_ref,
+            rule_id=rule_id,
+            registry=registry,
+        )
         action_ref = self.db.record_action(
             action.kind,
             action.subject_ref or (event.subject_ref if event else None),
@@ -114,6 +126,7 @@ class ActionRunner:
             rule_id=rule_id,
             action_chain_ref=action_chain_ref,
             rule_action_index=rule_action_index,
+            execution_provenance=execution_provenance,
         )
         executor = registry.action_executors.get(action.kind)
         if executor is None:
@@ -134,3 +147,37 @@ class ActionRunner:
                 )
         self.db.finish_action(action_ref, 'ok' if result.ok else 'error', result.model_dump(), None if result.ok else result.message)
         return action_ref, result
+
+    def _execution_provenance(
+        self,
+        action_kind: str,
+        *,
+        event_ref: str | None,
+        rule_id: str | None,
+        registry: Registry,
+    ) -> dict[str, Any] | None:
+        if event_ref is None or rule_id is None:
+            return None
+        stored = self.db.get_event(event_ref)
+        if stored is None:
+            return None
+        fingerprint = stored.get('rule_set_fingerprint')
+        evaluator_version = stored.get('policy_evaluator_version')
+        if not isinstance(fingerprint, str) or not isinstance(evaluator_version, str):
+            return None
+        contract = registry.action_execution_contracts.get(action_kind)
+        if contract is None:
+            return None
+        provenance = ActionExecutionProvenance(
+            authorization=ActionAuthorizationContext(
+                event_ref=event_ref,
+                rule_id=rule_id,
+                rule_set_fingerprint=fingerprint,
+                policy_evaluator_version=evaluator_version,
+                executor_authorization_scope=contract.authorization_scope,
+                executor_authorization_identity=None,
+            ),
+            executor_contract=contract,
+            idempotency_identity=None,
+        )
+        return provenance.model_dump(mode='json')

@@ -55,7 +55,7 @@ def test_init_schema_upgrades_v2_database_with_schedule_claims(tmp_path):
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 6
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 7
     table = db.query_one(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='schedule_claims'"
     )
@@ -69,7 +69,7 @@ def test_init_schema_upgrades_v3_database_with_rule_policy_tables(tmp_path):
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 6
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 7
     tables = {
         str(row["name"])
         for row in db.query_all(
@@ -126,7 +126,7 @@ def test_init_schema_upgrades_v4_provenance_columns_without_inventing_history(tm
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 6
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 7
     event_columns = {str(row["name"]) for row in db.query_all("PRAGMA table_info(events)")}
     action_columns = {str(row["name"]) for row in db.query_all("PRAGMA table_info(actions)")}
     assert "rule_set_fingerprint" in event_columns
@@ -139,6 +139,7 @@ def test_init_schema_upgrades_v4_provenance_columns_without_inventing_history(tm
     assert db.list_actions()[0]["rule_id"] is None
     assert db.list_actions()[0]["action_chain_ref"] is None
     assert db.list_actions()[0]["rule_action_index"] is None
+    assert db.list_actions()[0]["execution_provenance"] is None
 
 
 def test_init_schema_upgrades_v5_policy_provenance_without_inventing_replay_evidence(tmp_path):
@@ -204,7 +205,7 @@ def test_init_schema_upgrades_v5_policy_provenance_without_inventing_replay_evid
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 6
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 7
     event = db.get_event("evt:v5")
     assert event is not None
     assert event["rule_set_fingerprint"] == "sha256:legacy-phase4"
@@ -214,5 +215,47 @@ def test_init_schema_upgrades_v5_policy_provenance_without_inventing_replay_evid
     assert action["rule_id"] is None
     assert action["action_chain_ref"] is None
     assert action["rule_action_index"] is None
+    assert action["execution_provenance"] is None
     outcome = db.list_rule_policy_outcomes()[0]
     assert outcome["decision_input"] is None
+
+
+def test_init_schema_upgrades_v6_action_execution_provenance_without_inventing_history(tmp_path):
+    db = Database(tmp_path / "s.db")
+    with db.connect() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE events (
+              id INTEGER PRIMARY KEY, ref TEXT NOT NULL UNIQUE, source TEXT NOT NULL,
+              kind TEXT NOT NULL, subject_ref TEXT, occurred_at TEXT NOT NULL,
+              attrs_json TEXT NOT NULL, raw_ref TEXT, trace_id TEXT,
+              cancel_propagation INTEGER NOT NULL DEFAULT 0, received_at TEXT NOT NULL,
+              rule_set_fingerprint TEXT, policy_evaluator_version TEXT
+            );
+            CREATE TABLE actions (
+              id INTEGER PRIMARY KEY, ref TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
+              subject_ref TEXT, args_json TEXT NOT NULL, status TEXT NOT NULL,
+              result_json TEXT, error TEXT, created_at TEXT NOT NULL, finished_at TEXT,
+              event_ref TEXT, rule_id TEXT, action_chain_ref TEXT, rule_action_index INTEGER
+            );
+            INSERT INTO actions (
+              ref, kind, args_json, status, created_at, event_ref, rule_id,
+              action_chain_ref, rule_action_index
+            ) VALUES (
+              'act:v6', 'log.write', '{"message":"legacy"}', 'ok',
+              '2026-08-22T23:00:00+00:00', 'evt:v6', 'operator-audit', 'act:v6', 3
+            );
+            PRAGMA user_version = 6;
+            """
+        )
+
+    db.init_schema()
+
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 7
+    columns = {str(row["name"]) for row in db.query_all("PRAGMA table_info(actions)")}
+    assert "execution_provenance_json" in columns
+    action = db.list_actions()[0]
+    assert action["rule_id"] == "operator-audit"
+    assert action["action_chain_ref"] == "act:v6"
+    assert action["rule_action_index"] == 3
+    assert action["execution_provenance"] is None

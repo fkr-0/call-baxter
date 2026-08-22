@@ -36,6 +36,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   separately classified read-only operation, legacy rows keep NULL provenance, and action
   execution replay remains absent because durable idempotency keys, authorization snapshots,
   and executor-specific side-effect/retry guarantees are not recorded.
+- Added schema-v7 action-execution safety provenance and read-only replay-eligibility
+  evidence for newly executed rule-selected actions. Each attributed action now snapshots the
+  versioned executor replay-safety contract and the recorded rule-policy authorization context;
+  manual, legacy, and otherwise unattributable rows intentionally retain NULL provenance. Built-in
+  executor capabilities are explicit and fail closed: only side-effect-free `log.write` currently
+  satisfies replay prerequisites without an idempotency key, while Telegram, CalDAV, Docker, MQTT,
+  configurable HTTP/zrok/sonic-byte, and other runtime-authorized or non-idempotent contracts remain
+  ineligible unless their executor can prove durable authorization/idempotency guarantees. The
+  authenticated bounded policy read service, daemon, client, and CLI expose deterministic
+  zero-write eligibility explanations without executing actions, contacting plugins, or changing
+  historical policy replay semantics; no action execution replay endpoint was added.
 
 ## [0.7.4] - 2026-08-22
 

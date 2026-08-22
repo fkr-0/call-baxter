@@ -536,6 +536,20 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @app.get(
+        "/v1/policy/events/{event_ref}/action-replay-eligibility",
+        tags=["Policy"],
+    )
+    def get_action_replay_eligibility(
+        event_ref: str,
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> dict[str, Any]:
+        """Explain bounded replay eligibility without executing or mutating actions."""
+        try:
+            return policy_read().action_replay_eligibility(event_ref, limit=limit).model_dump()
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     # ============================================================================
     # Context
     # ============================================================================

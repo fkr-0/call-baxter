@@ -133,6 +133,26 @@ class PolicyReplayCmd(BaseModel):
         print(_format_output(root.client().replay_policy(self.event_ref)))
 
 
+class PolicyReplayEligibilityCmd(BaseModel):
+    """Explain whether recorded selected action chains satisfy replay prerequisites."""
+
+    event_ref: CliPositionalArg[str] = Field(description="Persisted event ref to inspect")
+    limit: int = Field(
+        default=100,
+        ge=1,
+        le=500,
+        description="Maximum recorded actions to inspect",
+    )
+
+    def cli_cmd(self) -> None:
+        root = get_root_cli()
+        print(
+            _format_output(
+                root.client().action_replay_eligibility(self.event_ref, limit=self.limit)
+            )
+        )
+
+
 class PolicyGroup(BaseModel):
     """Inspect, simulate, and historically replay policy decisions without action replay."""
 
@@ -144,6 +164,9 @@ class PolicyGroup(BaseModel):
     )
     replay: CliSubCommand[PolicyReplayCmd] = Field(
         description="Replay durable historical policy evidence for a persisted event"
+    )
+    replay_eligibility: CliSubCommand[PolicyReplayEligibilityCmd] = Field(
+        description="Explain action replay safety prerequisites for recorded selected chains"
     )
 
     def cli_cmd(self) -> None:

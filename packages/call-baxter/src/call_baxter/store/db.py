@@ -40,7 +40,7 @@ def _enable_wal(conn: sqlite3.Connection) -> None:
 
 
 class Database:
-    CURRENT_SCHEMA_VERSION = 6
+    CURRENT_SCHEMA_VERSION = 7
 
     def __init__(self, database_url: str | Path):
         self.path = Path(database_url).expanduser().resolve()
@@ -108,6 +108,12 @@ class Database:
                     table='actions',
                     column='rule_action_index',
                     declaration='INTEGER',
+                )
+                self._ensure_column(
+                    conn,
+                    table='actions',
+                    column='execution_provenance_json',
+                    declaration='TEXT',
                 )
                 self._ensure_column(
                     conn,
@@ -251,6 +257,7 @@ class Database:
         rule_id: str | None = None,
         action_chain_ref: str | None = None,
         rule_action_index: int | None = None,
+        execution_provenance: dict[str, Any] | None = None,
     ) -> str:
         pending_ref = f'pending-{uuid4()}'
         with self.connect() as conn:
@@ -258,8 +265,8 @@ class Database:
                 '''
                 INSERT INTO actions (
                   ref, kind, subject_ref, args_json, status, created_at, event_ref,
-                  rule_id, action_chain_ref, rule_action_index
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  rule_id, action_chain_ref, rule_action_index, execution_provenance_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ''',
                 (
                     pending_ref,
@@ -272,6 +279,11 @@ class Database:
                     rule_id,
                     action_chain_ref,
                     rule_action_index,
+                    (
+                        json.dumps(execution_provenance)
+                        if execution_provenance is not None
+                        else None
+                    ),
                 ),
             )
             if cursor.lastrowid is None:
@@ -337,6 +349,11 @@ class Database:
                 'rule_id': row['rule_id'],
                 'action_chain_ref': row['action_chain_ref'],
                 'rule_action_index': row['rule_action_index'],
+                'execution_provenance': (
+                    json.loads(row['execution_provenance_json'])
+                    if row['execution_provenance_json'] is not None
+                    else None
+                ),
                 'status': row['status'],
                 'args': json.loads(row['args_json']),
                 'result': json.loads(row['result_json']) if row['result_json'] else None,

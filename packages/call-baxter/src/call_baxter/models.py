@@ -77,6 +77,39 @@ class ActionExecutionContract(BaseModel):
     retry_safety: Literal['safe', 'unsafe', 'unknown'] = 'unknown'
 
 
+ACTION_EXECUTION_PROVENANCE_VERSION = 'action-execution-provenance/1'
+
+
+class ActionAuthorizationContext(BaseModel):
+    """Durable authorization evidence available at rule-selected execution time."""
+
+    model_config = ConfigDict(extra='forbid', frozen=True)
+
+    kind: Literal['selected_rule_policy'] = 'selected_rule_policy'
+    event_ref: StrictStr
+    rule_id: StrictStr
+    rule_set_fingerprint: StrictStr
+    policy_evaluator_version: StrictStr
+    executor_authorization_scope: Literal[
+        'selected_rule_policy',
+        'runtime_local',
+        'runtime_external',
+        'unknown',
+    ]
+    executor_authorization_identity: StrictStr | None = None
+
+
+class ActionExecutionProvenance(BaseModel):
+    """Versioned execution metadata recorded only for attributed rule actions."""
+
+    model_config = ConfigDict(extra='forbid', frozen=True)
+
+    version: Literal['action-execution-provenance/1'] = 'action-execution-provenance/1'
+    authorization: ActionAuthorizationContext
+    executor_contract: ActionExecutionContract
+    idempotency_identity: StrictStr | None = None
+
+
 class ActionDefinition(BaseModel):
     kind: str
     description: str
@@ -292,6 +325,49 @@ class PolicyReplayResult(BaseModel):
     selected_rules: list[SimulatedRuleSelection] = Field(default_factory=list)
     action_replay: Literal[False] = False
     action_replay_blockers: list[str] = Field(default_factory=list)
+
+
+ACTION_REPLAY_ELIGIBILITY_VERSION = 'action-replay-eligibility/1'
+
+
+class ActionReplayEligibilityItem(BaseModel):
+    ref: str
+    kind: str
+    action_chain_ref: str | None = None
+    rule_id: str | None = None
+    rule_action_index: int | None = None
+    eligible: bool = False
+    blockers: list[str] = Field(default_factory=list)
+    provenance_version: str | None = None
+    authorization: ActionAuthorizationContext | None = None
+    recorded_executor_contract: ActionExecutionContract | None = None
+    active_executor_contract: ActionExecutionContract | None = None
+    idempotency_identity: str | None = None
+
+
+class ActionReplayChainEligibility(BaseModel):
+    rule_id: str
+    action_chain_ref: str
+    rule_action_index: int | None = None
+    eligible: bool = False
+    blockers: list[str] = Field(default_factory=list)
+    actions: list[ActionReplayEligibilityItem] = Field(default_factory=list)
+
+
+class ActionReplayEligibilityResult(BaseModel):
+    analysis_version: Literal['action-replay-eligibility/1'] = 'action-replay-eligibility/1'
+    analysis_scope: Literal['recorded_selected_actions'] = 'recorded_selected_actions'
+    action_replay: Literal[False] = False
+    event_ref: str
+    historical_policy_replay: bool = False
+    policy_replay_classification: str
+    policy_outcomes_match: bool | None = None
+    selected_chain_count: int = 0
+    eligible_chain_count: int = 0
+    all_selected_chains_eligible: bool = False
+    truncated: bool = False
+    blockers: list[str] = Field(default_factory=list)
+    chains: list[ActionReplayChainEligibility] = Field(default_factory=list)
 
 
 class ScheduleSpec(BaseModel):
