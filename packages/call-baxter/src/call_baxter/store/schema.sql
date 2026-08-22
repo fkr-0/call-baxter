@@ -10,7 +10,8 @@ CREATE TABLE IF NOT EXISTS events (
   trace_id TEXT,
   cancel_propagation INTEGER NOT NULL DEFAULT 0,
   received_at TEXT NOT NULL,
-  rule_set_fingerprint TEXT
+  rule_set_fingerprint TEXT,
+  policy_evaluator_version TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_events_kind ON events(kind);
 CREATE INDEX IF NOT EXISTS ix_events_source ON events(source);
@@ -27,11 +28,16 @@ CREATE TABLE IF NOT EXISTS actions (
   created_at TEXT NOT NULL,
   finished_at TEXT,
   event_ref TEXT,
-  FOREIGN KEY (event_ref) REFERENCES events(ref) ON DELETE SET NULL
+  rule_id TEXT,
+  action_chain_ref TEXT,
+  FOREIGN KEY (event_ref) REFERENCES events(ref) ON DELETE SET NULL,
+  FOREIGN KEY (action_chain_ref) REFERENCES actions(ref) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS ix_actions_kind ON actions(kind);
 CREATE INDEX IF NOT EXISTS ix_actions_status ON actions(status);
 CREATE INDEX IF NOT EXISTS ix_actions_event_ref ON actions(event_ref);
+CREATE INDEX IF NOT EXISTS ix_actions_rule_id ON actions(rule_id);
+CREATE INDEX IF NOT EXISTS ix_actions_action_chain_ref ON actions(action_chain_ref);
 
 CREATE TABLE IF NOT EXISTS rule_rate_limits (
   rule_id TEXT NOT NULL,
@@ -50,6 +56,7 @@ CREATE TABLE IF NOT EXISTS rule_policy_outcomes (
   rule_id TEXT NOT NULL,
   outcome TEXT NOT NULL,
   details_json TEXT NOT NULL,
+  decision_input_json TEXT,
   created_at TEXT NOT NULL,
   FOREIGN KEY (event_ref) REFERENCES events(ref) ON DELETE CASCADE
 );

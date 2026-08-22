@@ -21,6 +21,7 @@ RateLimitSnapshot = dict[tuple[str, str], tuple[str, int]]
 @dataclass(frozen=True)
 class RateLimitDecision:
     allowed: bool
+    count_before: int
     count: int
     limit: int
     window_start: str
@@ -39,7 +40,7 @@ def _enable_wal(conn: sqlite3.Connection) -> None:
 
 
 class Database:
-    CURRENT_SCHEMA_VERSION = 5
+    CURRENT_SCHEMA_VERSION = 6
 
     def __init__(self, database_url: str | Path):
         self.path = Path(database_url).expanduser().resolve()
@@ -80,9 +81,33 @@ class Database:
                 )
                 self._ensure_column(
                     conn,
+                    table='events',
+                    column='policy_evaluator_version',
+                    declaration='TEXT',
+                )
+                self._ensure_column(
+                    conn,
                     table='actions',
                     column='event_ref',
                     declaration='TEXT REFERENCES events(ref) ON DELETE SET NULL',
+                )
+                self._ensure_column(
+                    conn,
+                    table='actions',
+                    column='rule_id',
+                    declaration='TEXT',
+                )
+                self._ensure_column(
+                    conn,
+                    table='actions',
+                    column='action_chain_ref',
+                    declaration='TEXT REFERENCES actions(ref) ON DELETE SET NULL',
+                )
+                self._ensure_column(
+                    conn,
+                    table='rule_policy_outcomes',
+                    column='decision_input_json',
+                    declaration='TEXT',
                 )
                 conn.executescript(schema)
                 conn.execute(f'PRAGMA user_version = {self.CURRENT_SCHEMA_VERSION}')
@@ -132,6 +157,7 @@ class Database:
         trace_id: str | None,
         cancel_propagation: bool = False,
         rule_set_fingerprint: str | None = None,
+        policy_evaluator_version: str | None = None,
         received_at: str | None = None,
     ) -> str:
         pending_ref = f'pending-{uuid4()}'
@@ -142,8 +168,8 @@ class Database:
                 INSERT INTO events (
                   ref, source, kind, subject_ref, occurred_at, attrs_json,
                   raw_ref, trace_id, cancel_propagation, received_at,
-                  rule_set_fingerprint
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  rule_set_fingerprint, policy_evaluator_version
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ''',
                 (
                     pending_ref,
@@ -157,6 +183,7 @@ class Database:
                     1 if cancel_propagation else 0,
                     receipt_time,
                     rule_set_fingerprint,
+                    policy_evaluator_version,
                 ),
             )
             if cursor.lastrowid is None:
@@ -180,6 +207,7 @@ class Database:
             'cancel_propagation': bool(row['cancel_propagation']),
             'received_at': row['received_at'],
             'rule_set_fingerprint': row['rule_set_fingerprint'],
+            'policy_evaluator_version': row['policy_evaluator_version'],
         }
 
     def get_event(self, event_ref: str) -> dict[str, Any] | None:
@@ -214,14 +242,17 @@ class Database:
         args: dict[str, Any],
         *,
         event_ref: str | None = None,
+        rule_id: str | None = None,
+        action_chain_ref: str | None = None,
     ) -> str:
         pending_ref = f'pending-{uuid4()}'
         with self.connect() as conn:
             cursor = conn.execute(
                 '''
                 INSERT INTO actions (
-                  ref, kind, subject_ref, args_json, status, created_at, event_ref
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                  ref, kind, subject_ref, args_json, status, created_at, event_ref,
+                  rule_id, action_chain_ref
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ''',
                 (
                     pending_ref,
@@ -231,13 +262,21 @@ class Database:
                     'running',
                     self.now(),
                     event_ref,
+                    rule_id,
+                    action_chain_ref,
                 ),
             )
             if cursor.lastrowid is None:
                 raise RuntimeError('action insert did not return a row id')
             row_id = int(cursor.lastrowid)
             ref = make_action_ref(row_id)
-            conn.execute('UPDATE actions SET ref = ? WHERE id = ?', (ref, row_id))
+            resolved_chain_ref = action_chain_ref
+            if resolved_chain_ref is None and rule_id is not None:
+                resolved_chain_ref = ref
+            conn.execute(
+                'UPDATE actions SET ref = ?, action_chain_ref = ? WHERE id = ?',
+                (ref, resolved_chain_ref, row_id),
+            )
         return ref
 
     def finish_action(self, ref: str, status: str, result: dict[str, Any] | None = None, error: str | None = None) -> None:
@@ -251,6 +290,7 @@ class Database:
         kind: str | None = None,
         *,
         event_ref: str | None = None,
+        rule_id: str | None = None,
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
         sql = 'SELECT * FROM actions'
@@ -262,6 +302,9 @@ class Database:
         if event_ref is not None:
             clauses.append('event_ref = ?')
             params.append(event_ref)
+        if rule_id is not None:
+            clauses.append('rule_id = ?')
+            params.append(rule_id)
         if clauses:
             sql += ' WHERE ' + ' AND '.join(clauses)
         sql += ' ORDER BY id ASC'
@@ -277,6 +320,8 @@ class Database:
                 'kind': row['kind'],
                 'subject_ref': row['subject_ref'],
                 'event_ref': row['event_ref'],
+                'rule_id': row['rule_id'],
+                'action_chain_ref': row['action_chain_ref'],
                 'status': row['status'],
                 'args': json.loads(row['args_json']),
                 'result': json.loads(row['result_json']) if row['result_json'] else None,
@@ -335,14 +380,17 @@ class Database:
         )
         stored = snapshot.get((rule_id, key_value))
         if stored is None or stored[0] != window_start:
+            count_before = 0
             count = 1
             allowed = True
         else:
             current_count = stored[1]
+            count_before = current_count
             allowed = current_count < max_count
             count = current_count + 1 if allowed else current_count
         return RateLimitDecision(
             allowed=allowed,
+            count_before=count_before,
             count=count,
             limit=max_count,
             window_start=window_start,
@@ -368,14 +416,18 @@ class Database:
     def policy_simulation_snapshot(
         self,
         event_ref: str,
-    ) -> tuple[dict[str, Any] | None, RateLimitSnapshot]:
-        """Read the event and all limiter state from one SQLite snapshot."""
+    ) -> tuple[dict[str, Any] | None, RateLimitSnapshot, list[dict[str, Any]]]:
+        """Read the event, recorded outcomes, and current limiter state atomically."""
         with self.connect() as conn:
             conn.execute('BEGIN')
             event_row = conn.execute(
                 'SELECT * FROM events WHERE ref = ?',
                 (event_ref,),
             ).fetchone()
+            outcome_rows = conn.execute(
+                'SELECT * FROM rule_policy_outcomes WHERE event_ref = ? ORDER BY id ASC',
+                (event_ref,),
+            ).fetchall()
             rate_rows = conn.execute(
                 '''
                 SELECT rule_id, key_value, window_start, count
@@ -391,7 +443,26 @@ class Database:
             )
             for row in rate_rows
         }
-        return event, snapshot
+        outcomes = [self._rule_policy_outcome_row(row) for row in outcome_rows]
+        return event, snapshot, outcomes
+
+    def policy_replay_snapshot(
+        self,
+        event_ref: str,
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """Read a persisted event and its recorded decisions from one SQLite snapshot."""
+        with self.connect() as conn:
+            conn.execute('BEGIN')
+            event_row = conn.execute(
+                'SELECT * FROM events WHERE ref = ?',
+                (event_ref,),
+            ).fetchone()
+            outcome_rows = conn.execute(
+                'SELECT * FROM rule_policy_outcomes WHERE event_ref = ? ORDER BY id ASC',
+                (event_ref,),
+            ).fetchall()
+        event = None if event_row is None else self._event_row(event_row)
+        return event, [self._rule_policy_outcome_row(row) for row in outcome_rows]
 
     def try_acquire_rule_rate_limit(
         self,
@@ -419,9 +490,11 @@ class Database:
             ).fetchone()
             if row is not None and str(row['window_start']) == window_start:
                 count = int(row['count'])
+                count_before = count
                 if count >= max_count:
                     return RateLimitDecision(
                         allowed=False,
+                        count_before=count_before,
                         count=count,
                         limit=max_count,
                         window_start=window_start,
@@ -437,6 +510,7 @@ class Database:
                     (count, canonical_now, rule_id, key_value),
                 )
             else:
+                count_before = 0
                 count = 1
                 conn.execute(
                     '''
@@ -452,6 +526,7 @@ class Database:
                 )
         return RateLimitDecision(
             allowed=True,
+            count_before=count_before,
             count=count,
             limit=max_count,
             window_start=window_start,
@@ -480,14 +555,22 @@ class Database:
         rule_id: str,
         outcome: str,
         details: dict[str, Any],
+        decision_input: dict[str, Any] | None = None,
     ) -> None:
         self.execute(
             '''
             INSERT INTO rule_policy_outcomes (
-              event_ref, rule_id, outcome, details_json, created_at
-            ) VALUES (?, ?, ?, ?, ?)
+              event_ref, rule_id, outcome, details_json, decision_input_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
             ''',
-            (event_ref, rule_id, outcome, json.dumps(details), self.now()),
+            (
+                event_ref,
+                rule_id,
+                outcome,
+                json.dumps(details),
+                json.dumps(decision_input) if decision_input is not None else None,
+                self.now(),
+            ),
         )
 
     def list_rule_policy_outcomes(
@@ -519,16 +602,22 @@ class Database:
             sql += ' LIMIT ?'
             params.append(limit)
         rows = self.query_all(sql, tuple(params))
-        return [
-            {
-                'event_ref': row['event_ref'],
-                'rule_id': row['rule_id'],
-                'outcome': row['outcome'],
-                'details': json.loads(row['details_json']),
-                'created_at': row['created_at'],
-            }
-            for row in rows
-        ]
+        return [self._rule_policy_outcome_row(row) for row in rows]
+
+    @staticmethod
+    def _rule_policy_outcome_row(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            'event_ref': row['event_ref'],
+            'rule_id': row['rule_id'],
+            'outcome': row['outcome'],
+            'details': json.loads(row['details_json']),
+            'decision_input': (
+                json.loads(row['decision_input_json'])
+                if row['decision_input_json'] is not None
+                else None
+            ),
+            'created_at': row['created_at'],
+        }
 
     def upsert_schedule(self, name: str, poller: str, interval_seconds: int, enabled: bool, config: dict[str, Any]) -> None:
         now = self.now()

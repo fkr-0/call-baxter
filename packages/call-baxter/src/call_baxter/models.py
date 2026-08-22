@@ -192,6 +192,28 @@ class RulePolicyOutcome(BaseModel):
     details: dict[str, Any] = Field(default_factory=dict)
 
 
+class PolicyRateLimitDecisionInput(BaseModel):
+    """Durable pre-decision fixed-window evidence for one limiter evaluation."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    key_attr: StrictStr
+    key_value: StrictStr
+    window_start: StrictStr
+    count_before: StrictInt = Field(ge=0)
+    limit: StrictInt = Field(gt=0)
+    window_seconds: StrictInt = Field(gt=0)
+
+
+class PolicyDecisionInput(BaseModel):
+    """Versioned deterministic inputs required to replay one policy decision."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    evaluator_version: StrictStr
+    rate_limit: PolicyRateLimitDecisionInput | None = None
+
+
 class SimulatedRuleSelection(BaseModel):
     rule_id: str
     action_kinds: list[str] = Field(default_factory=list)
@@ -204,12 +226,39 @@ class PolicySimulationResult(BaseModel):
     event_ref: str
     recorded_rule_set_fingerprint: str | None = None
     active_rule_set_fingerprint: str
+    recorded_evaluator_version: str | None = None
     provenance_status: Literal['known_same', 'known_changed', 'legacy_unknown']
     historical_replay_blocker: str
     rate_limit_state: Literal['read_only_current_snapshot'] = 'read_only_current_snapshot'
     matched_rule_ids: list[str] = Field(default_factory=list)
     policy_outcomes: list[RulePolicyOutcome] = Field(default_factory=list)
+    recorded_policy_outcomes: list[RulePolicyOutcome] = Field(default_factory=list)
+    recorded_outcomes_match: bool | None = None
     selected_rules: list[SimulatedRuleSelection] = Field(default_factory=list)
+
+
+class PolicyReplayResult(BaseModel):
+    replay_scope: Literal['recorded_policy'] = 'recorded_policy'
+    historical_replay: bool = False
+    replay_classification: Literal[
+        'historical_replay',
+        'known_changed',
+        'legacy_unknown',
+        'unsupported_evaluator',
+        'incomplete_evidence',
+    ]
+    event_ref: str
+    recorded_rule_set_fingerprint: str | None = None
+    active_rule_set_fingerprint: str
+    recorded_evaluator_version: str | None = None
+    supported_evaluator_version: str
+    replay_blocker: str | None = None
+    recorded_policy_outcomes: list[RulePolicyOutcome] = Field(default_factory=list)
+    replayed_policy_outcomes: list[RulePolicyOutcome] = Field(default_factory=list)
+    outcomes_match: bool | None = None
+    selected_rules: list[SimulatedRuleSelection] = Field(default_factory=list)
+    action_replay: Literal[False] = False
+    action_replay_blockers: list[str] = Field(default_factory=list)
 
 
 class ScheduleSpec(BaseModel):

@@ -22,6 +22,7 @@ class ActionRunner:
         registry: Registry,
         variables: dict[str, Any] | None = None,
         event_ref: str | None = None,
+        rule_id: str | None = None,
     ) -> tuple[list[str], bool]:
         return self._run_chain(
             action,
@@ -29,6 +30,8 @@ class ActionRunner:
             registry,
             variables=variables,
             event_ref=event_ref,
+            rule_id=rule_id,
+            action_chain_ref=None,
             parent_result=None,
         )
 
@@ -40,6 +43,8 @@ class ActionRunner:
         *,
         variables: dict[str, Any] | None,
         event_ref: str | None,
+        rule_id: str | None,
+        action_chain_ref: str | None,
         parent_result: ActionResult | None,
     ) -> tuple[list[str], bool]:
         refs: list[str] = []
@@ -58,9 +63,12 @@ class ActionRunner:
             event=event,
             registry=registry,
             event_ref=event_ref,
+            rule_id=rule_id,
+            action_chain_ref=action_chain_ref,
         )
         refs.append(action_ref)
         chain_ok = result.ok
+        chain_root = action_chain_ref or (action_ref if rule_id is not None else None)
         for follow_up in (rendered.on_success if result.ok else rendered.on_error):
             follow_refs, follow_ok = self._run_chain(
                 follow_up,
@@ -68,6 +76,8 @@ class ActionRunner:
                 registry,
                 variables=variables,
                 event_ref=event_ref,
+                rule_id=rule_id,
+                action_chain_ref=chain_root,
                 parent_result=result,
             )
             refs.extend(follow_refs)
@@ -81,6 +91,8 @@ class ActionRunner:
         registry: Registry,
         *,
         event_ref: str | None = None,
+        rule_id: str | None = None,
+        action_chain_ref: str | None = None,
     ) -> tuple[str, ActionResult]:
         definition = registry.action_definitions.get(action.kind)
         if definition is None:
@@ -93,6 +105,8 @@ class ActionRunner:
             action.subject_ref or (event.subject_ref if event else None),
             action.args,
             event_ref=event_ref,
+            rule_id=rule_id,
+            action_chain_ref=action_chain_ref,
         )
         executor = registry.action_executors.get(action.kind)
         if executor is None:

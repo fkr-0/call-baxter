@@ -7,6 +7,8 @@ from typing import Any, Iterator, Literal
 
 from .models import (
     EventEnvelope,
+    PolicyDecisionInput,
+    PolicyRateLimitDecisionInput,
     PublishResult,
     RulePolicyOutcome,
     RuleSpec,
@@ -20,6 +22,7 @@ from .store.db import Database, RateLimitSnapshot
 from .template import render_rule_variables
 
 _MISSING = object()
+POLICY_EVALUATOR_VERSION = 'policy-evaluator/1'
 
 
 @dataclass(frozen=True)
@@ -27,6 +30,7 @@ class _PolicyDecision:
     rule: RuleSpec
     outcome: RulePolicyOutcome
     variables: dict[str, Any] | None = None
+    decision_input: PolicyDecisionInput | None = None
 
 
 @dataclass
@@ -59,6 +63,7 @@ class RuleEngine:
             trace_id=event.trace_id,
             cancel_propagation=event.cancel_propagation,
             rule_set_fingerprint=rule_set_fingerprint(rules),
+            policy_evaluator_version=POLICY_EVALUATOR_VERSION,
             received_at=received_at,
         )
         matched_rule_ids: list[str] = []
@@ -72,7 +77,13 @@ class RuleEngine:
         ):
             rule = decision.rule
             matched_rule_ids.append(rule.id)
-            policy_outcomes.append(self._record_policy_outcome(event_ref, decision.outcome))
+            policy_outcomes.append(
+                self._record_policy_outcome(
+                    event_ref,
+                    decision.outcome,
+                    decision.decision_input,
+                )
+            )
             if decision.outcome.outcome != 'selected':
                 continue
             variables = decision.variables or {}
@@ -91,6 +102,7 @@ class RuleEngine:
                         registry,
                         variables,
                         event_ref,
+                        rule.id,
                     )
                     for action in rule.actions
                 ]
@@ -113,6 +125,7 @@ class RuleEngine:
                         registry,
                         variables,
                         event_ref,
+                        rule.id,
                     )
                     action_refs.extend(refs)
                     if not ok and rule.stop_on_error:
@@ -190,6 +203,7 @@ class RuleEngine:
 
             variables = render_rule_variables(rule.variables, event)
             rate_details: dict[str, Any] | None = None
+            rate_input: PolicyRateLimitDecisionInput | None = None
             if rule.rate_limit is not None:
                 raw_key = self.event_attr(event, rule.rate_limit.key_attr)
                 if raw_key is _MISSING:
@@ -242,15 +256,28 @@ class RuleEngine:
                 rate_details = {
                     'key_attr': rule.rate_limit.key_attr,
                     'key_value': canonical_key,
+                    'count_before': rate_decision.count_before,
                     'count': rate_decision.count,
                     'limit': rate_decision.limit,
                     'window_start': rate_decision.window_start,
                     'window_seconds': rate_decision.window_seconds,
                 }
+                rate_input = PolicyRateLimitDecisionInput(
+                    key_attr=rule.rate_limit.key_attr,
+                    key_value=canonical_key,
+                    window_start=rate_decision.window_start,
+                    count_before=rate_decision.count_before,
+                    limit=rate_decision.limit,
+                    window_seconds=rate_decision.window_seconds,
+                )
                 if not rate_decision.allowed:
                     yield _PolicyDecision(
                         rule=rule,
                         outcome=self._policy_outcome(rule, 'rate_limited', rate_details),
+                        decision_input=PolicyDecisionInput(
+                            evaluator_version=POLICY_EVALUATOR_VERSION,
+                            rate_limit=rate_input,
+                        ),
                     )
                     if event.cancel_propagation:
                         break
@@ -265,6 +292,10 @@ class RuleEngine:
                 rule=rule,
                 outcome=self._policy_outcome(rule, 'selected', selected_details),
                 variables=variables,
+                decision_input=PolicyDecisionInput(
+                    evaluator_version=POLICY_EVALUATOR_VERSION,
+                    rate_limit=rate_input,
+                ),
             )
             if event.cancel_propagation:
                 break
@@ -285,12 +316,17 @@ class RuleEngine:
         self,
         event_ref: str,
         policy: RulePolicyOutcome,
+        decision_input: PolicyDecisionInput | None,
     ) -> RulePolicyOutcome:
+        evidence = decision_input or PolicyDecisionInput(
+            evaluator_version=POLICY_EVALUATOR_VERSION
+        )
         self.db.record_rule_policy_outcome(
             event_ref=event_ref,
             rule_id=policy.rule_id,
             outcome=policy.outcome,
             details=policy.details,
+            decision_input=evidence.model_dump(mode='json'),
         )
         return policy
 

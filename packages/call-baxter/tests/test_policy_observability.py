@@ -12,6 +12,7 @@ from call_baxter.models import ActionInvocation, RuleSpec
 from call_baxter.rules import rule_set_fingerprint
 from call_baxter.runtime import build_runtime
 from call_baxter.runtime_policy import PolicyReadService
+from call_baxter.runtime_rules import POLICY_EVALUATOR_VERSION
 
 
 def _structured_callback(update_id: int, callback_id: str) -> dict[str, object]:
@@ -297,3 +298,157 @@ def test_policy_daemon_and_cli_are_bounded_read_only_control_plane_surfaces(
     )
     assert '"simulation": true' in simulation_output
     assert '"historical_replay": false' in simulation_output
+
+
+def test_phase5_historical_replay_uses_recorded_inputs_and_exact_rule_action_lineage(
+    tmp_path: Path,
+) -> None:
+    config_path, operator, db_path = _write_runtime(tmp_path)
+    (operator.parent / "independent-audit.yml").write_text(
+        """
+id: operator-independent-audit
+priority: 50
+match:
+  source: telegram
+  kind: telegram.callback_query.new
+  attrs:
+    interaction_kind: confirmation
+    interaction_action: approve
+actions:
+  - kind: log.write
+    args:
+      message: independent-selected-rule
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    runtime = build_runtime(RuntimeFileConfig.load(config_path), db_path)
+    runtime.db.now = lambda: "2026-08-22T20:50:05+00:00"  # type: ignore[method-assign]
+
+    published = runtime.run_ingress(
+        "telegram.update", _structured_callback(51001, "cbq-policy-phase5")
+    )
+    event_ref = published.emitted_refs[0]
+    event = runtime.db.get_event(event_ref)
+    assert event is not None
+    assert event["policy_evaluator_version"] == POLICY_EVALUATOR_VERSION
+
+    actions = runtime.list_actions()
+    assert [action["kind"] for action in actions] == [
+        "telegram.request_confirmation",
+        "log.write",
+        "log.write",
+    ]
+    assert [action["rule_id"] for action in actions] == [
+        "operator-confirm",
+        "operator-confirm",
+        "operator-independent-audit",
+    ]
+    assert actions[0]["action_chain_ref"] == actions[0]["ref"]
+    assert actions[1]["action_chain_ref"] == actions[0]["ref"]
+    assert actions[2]["action_chain_ref"] == actions[2]["ref"]
+
+    policy = PolicyReadService(runtime.db, runtime.state, runtime.rules)
+    operator_audit = policy.list_outcomes(
+        event_ref=event_ref,
+        rule_id="operator-confirm",
+        outcome="selected",
+        limit=10,
+    )["items"][0]
+    assert [action["ref"] for action in operator_audit["actions"]] == [
+        actions[0]["ref"],
+        actions[1]["ref"],
+    ]
+    independent_audit = policy.list_outcomes(
+        event_ref=event_ref,
+        rule_id="operator-independent-audit",
+        outcome="selected",
+        limit=10,
+    )["items"][0]
+    assert [action["ref"] for action in independent_audit["actions"]] == [actions[2]["ref"]]
+
+    outcomes = runtime.db.list_rule_policy_outcomes(event_ref)
+    assert [item["rule_id"] for item in outcomes] == [
+        "operator-confirm",
+        "operator-independent-audit",
+        "operator-fallback",
+    ]
+    assert outcomes[0]["decision_input"] == {
+        "evaluator_version": POLICY_EVALUATOR_VERSION,
+        "rate_limit": {
+            "key_attr": "chat_id",
+            "key_value": "int:-1001234567890",
+            "window_start": "2026-08-22T20:50:00+00:00",
+            "count_before": 0,
+            "limit": 2,
+            "window_seconds": 60,
+        },
+    }
+
+    advanced = runtime.db.try_acquire_rule_rate_limit(
+        rule_id="operator-confirm",
+        key_value="int:-1001234567890",
+        max_count=2,
+        window_seconds=60,
+        now_iso="2026-08-22T20:50:30+00:00",
+    )
+    assert advanced.allowed is True
+    assert advanced.count_before == 1
+    assert advanced.count == 2
+
+    before_actions = runtime.db.table_count("actions")
+    before_outcomes = runtime.db.table_count("rule_policy_outcomes")
+    before_limits = runtime.db.list_rule_rate_limits()
+    replay = policy.replay_event(event_ref)
+    assert replay.historical_replay is True
+    assert replay.replay_classification == "historical_replay"
+    assert replay.outcomes_match is True
+    assert replay.recorded_evaluator_version == POLICY_EVALUATOR_VERSION
+    assert [item.outcome for item in replay.replayed_policy_outcomes] == [
+        "selected",
+        "selected",
+        "conflict_skipped",
+    ]
+    assert replay.action_replay is False
+    assert runtime.db.table_count("actions") == before_actions
+    assert runtime.db.table_count("rule_policy_outcomes") == before_outcomes
+    assert runtime.db.list_rule_rate_limits() == before_limits
+
+    current = policy.simulate_event(event_ref)
+    assert current.historical_replay is False
+    assert current.simulation_scope == "current_policy"
+    assert current.policy_outcomes[0].outcome == "rate_limited"
+    assert current.recorded_outcomes_match is False
+
+    _write_operator_rule(operator, priority=101)
+    runtime.reload()
+    changed = policy.replay_event(event_ref)
+    assert changed.historical_replay is False
+    assert changed.replay_classification == "known_changed"
+    assert changed.replayed_policy_outcomes == []
+
+    _write_operator_rule(operator, priority=100)
+    runtime.reload()
+    runtime.db.execute(
+        "UPDATE rule_policy_outcomes SET decision_input_json = NULL "
+        "WHERE event_ref = ? AND rule_id = ?",
+        (event_ref, "operator-confirm"),
+    )
+    incomplete = policy.replay_event(event_ref)
+    assert incomplete.historical_replay is False
+    assert incomplete.replay_classification == "incomplete_evidence"
+
+    legacy_ref = runtime.db.record_event(
+        source=event["source"],
+        kind=event["kind"],
+        subject_ref=event["subject_ref"],
+        occurred_at=event["occurred_at"],
+        attrs=event["attrs"],
+        raw_ref=event["raw_ref"],
+        trace_id=event["trace_id"],
+        cancel_propagation=event["cancel_propagation"],
+        received_at=event["received_at"],
+    )
+    legacy = policy.replay_event(legacy_ref)
+    assert legacy.historical_replay is False
+    assert legacy.replay_classification == "legacy_unknown"

@@ -55,7 +55,7 @@ def test_init_schema_upgrades_v2_database_with_schedule_claims(tmp_path):
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 5
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 6
     table = db.query_one(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='schedule_claims'"
     )
@@ -69,7 +69,7 @@ def test_init_schema_upgrades_v3_database_with_rule_policy_tables(tmp_path):
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 5
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 6
     tables = {
         str(row["name"])
         for row in db.query_all(
@@ -126,10 +126,91 @@ def test_init_schema_upgrades_v4_provenance_columns_without_inventing_history(tm
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 5
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 6
     event_columns = {str(row["name"]) for row in db.query_all("PRAGMA table_info(events)")}
     action_columns = {str(row["name"]) for row in db.query_all("PRAGMA table_info(actions)")}
     assert "rule_set_fingerprint" in event_columns
     assert "event_ref" in action_columns
+    assert "policy_evaluator_version" in event_columns
+    assert {"rule_id", "action_chain_ref"} <= action_columns
     assert db.get_event("evt:legacy")["rule_set_fingerprint"] is None  # type: ignore[index]
+    assert db.get_event("evt:legacy")["policy_evaluator_version"] is None  # type: ignore[index]
     assert db.list_actions()[0]["event_ref"] is None
+    assert db.list_actions()[0]["rule_id"] is None
+    assert db.list_actions()[0]["action_chain_ref"] is None
+
+
+def test_init_schema_upgrades_v5_policy_provenance_without_inventing_replay_evidence(tmp_path):
+    db = Database(tmp_path / "s.db")
+    with db.connect() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE events (
+              id INTEGER PRIMARY KEY,
+              ref TEXT NOT NULL UNIQUE,
+              source TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              subject_ref TEXT,
+              occurred_at TEXT NOT NULL,
+              attrs_json TEXT NOT NULL,
+              raw_ref TEXT,
+              trace_id TEXT,
+              cancel_propagation INTEGER NOT NULL DEFAULT 0,
+              received_at TEXT NOT NULL,
+              rule_set_fingerprint TEXT
+            );
+            CREATE TABLE actions (
+              id INTEGER PRIMARY KEY,
+              ref TEXT NOT NULL UNIQUE,
+              kind TEXT NOT NULL,
+              subject_ref TEXT,
+              args_json TEXT NOT NULL,
+              status TEXT NOT NULL,
+              result_json TEXT,
+              error TEXT,
+              created_at TEXT NOT NULL,
+              finished_at TEXT,
+              event_ref TEXT
+            );
+            CREATE TABLE rule_policy_outcomes (
+              id INTEGER PRIMARY KEY,
+              event_ref TEXT NOT NULL,
+              rule_id TEXT NOT NULL,
+              outcome TEXT NOT NULL,
+              details_json TEXT NOT NULL,
+              created_at TEXT NOT NULL
+            );
+            INSERT INTO events (
+              ref, source, kind, occurred_at, attrs_json, received_at, rule_set_fingerprint
+            ) VALUES (
+              'evt:v5', 'telegram', 'telegram.callback_query.new',
+              '2026-08-22T20:50:05+00:00', '{}', '2026-08-22T20:50:05+00:00',
+              'sha256:legacy-phase4'
+            );
+            INSERT INTO actions (
+              ref, kind, args_json, status, created_at, event_ref
+            ) VALUES (
+              'act:v5', 'log.write', '{}', 'ok', '2026-08-22T20:50:06+00:00', 'evt:v5'
+            );
+            INSERT INTO rule_policy_outcomes (
+              event_ref, rule_id, outcome, details_json, created_at
+            ) VALUES (
+              'evt:v5', 'operator-confirm', 'selected', '{}', '2026-08-22T20:50:05+00:00'
+            );
+            PRAGMA user_version = 5;
+            """
+        )
+
+    db.init_schema()
+
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 6
+    event = db.get_event("evt:v5")
+    assert event is not None
+    assert event["rule_set_fingerprint"] == "sha256:legacy-phase4"
+    assert event["policy_evaluator_version"] is None
+    action = db.list_actions()[0]
+    assert action["event_ref"] == "evt:v5"
+    assert action["rule_id"] is None
+    assert action["action_chain_ref"] is None
+    outcome = db.list_rule_policy_outcomes()[0]
+    assert outcome["decision_input"] is None
