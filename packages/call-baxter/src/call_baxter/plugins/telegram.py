@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import importlib
-from typing import Any
+from typing import Any, cast
 
 from ..context import ContextFieldSpec, ContextSpec
 from ..models import (
@@ -14,6 +14,13 @@ from ..models import (
     PollerDefinition,
 )
 from ..registry import Registry
+from ..telegram_interactions import (
+    ProgressStatus,
+    build_confirmation_request,
+    build_decision_request,
+    parse_callback_data,
+    render_progress_message,
+)
 
 
 def register(registry: Registry, config: dict[str, Any] | None = None) -> None:
@@ -23,6 +30,10 @@ def register(registry: Registry, config: dict[str, Any] | None = None) -> None:
     registry.add_action_type(_send_message_definition(), executor=_make_send_message_executor(cfg))
     registry.add_action_type(_edit_message_definition(), executor=_make_edit_message_executor(cfg))
     registry.add_action_type(_answer_callback_definition(), executor=_make_answer_callback_executor(cfg))
+    registry.add_action_type(_decision_request_definition(), executor=_make_decision_request_executor(cfg))
+    registry.add_action_type(_confirmation_request_definition(), executor=_make_confirmation_request_executor(cfg))
+    registry.add_action_type(_send_progress_definition(), executor=_make_send_progress_executor(cfg))
+    registry.add_action_type(_update_progress_definition(), executor=_make_update_progress_executor(cfg))
     registry.add_action_type(_persist_update_definition(), executor=_make_persist_update_executor(cfg))
     registry.add_ingress(
         IngressDefinition(name='telegram.update', description='Handle a raw Telegram update from webhook-style ingress'),
@@ -82,6 +93,10 @@ def _event_definitions() -> list[EventDefinition]:
                     ContextFieldSpec(name='chat_ref', type='string', description='Origin chat ref'),
                     ContextFieldSpec(name='message_id', type='integer', description='Origin message id'),
                     ContextFieldSpec(name='message_ref', type='string', description='Origin message ref'),
+                    ContextFieldSpec(name='interaction_kind', type='string', description='Structured interaction kind'),
+                    ContextFieldSpec(name='correlation_id', type='string', description='Structured interaction correlation id'),
+                    ContextFieldSpec(name='interaction_action', type='string', description='Structured interaction callback action'),
+                    ContextFieldSpec(name='interaction_source', type='string', description='Structured interaction source token'),
                 ],
             ),
         ),
@@ -172,6 +187,89 @@ def _answer_callback_definition() -> ActionDefinition:
             optional=[
                 ContextFieldSpec(name='text', type='string', description='Optional answer text'),
                 ContextFieldSpec(name='show_alert', type='boolean', description='Show as alert'),
+            ],
+        ),
+    )
+
+
+def _decision_request_definition() -> ActionDefinition:
+    return ActionDefinition(
+        kind='telegram.request_decision',
+        description='Send a deterministic structured operator decision request',
+        expects=ContextSpec(
+            required=[
+                ContextFieldSpec(name='chat_id', type='integer', description='Target chat id'),
+                ContextFieldSpec(name='text', type='string', description='Decision prompt'),
+                ContextFieldSpec(name='correlation_id', type='string', description='Stable decision/correlation id'),
+                ContextFieldSpec(name='source', type='string', description='Stable audit source token'),
+                ContextFieldSpec(name='options', type='array', description='Decision buttons with label/action objects'),
+            ],
+            optional=[
+                ContextFieldSpec(name='timeout_seconds', type='integer', description='Decision timeout metadata'),
+                ContextFieldSpec(name='default_action', type='string', description='Action to use when the caller applies a timeout default'),
+                ContextFieldSpec(name='reply_to_message_id', type='integer', description='Optional reply target'),
+            ],
+        ),
+    )
+
+
+def _confirmation_request_definition() -> ActionDefinition:
+    return ActionDefinition(
+        kind='telegram.request_confirmation',
+        description='Send an auditable approve/reject operator confirmation request',
+        expects=ContextSpec(
+            required=[
+                ContextFieldSpec(name='chat_id', type='integer', description='Target chat id'),
+                ContextFieldSpec(name='text', type='string', description='Confirmation prompt'),
+                ContextFieldSpec(name='correlation_id', type='string', description='Stable confirmation/correlation id'),
+                ContextFieldSpec(name='source', type='string', description='Stable audit source token'),
+            ],
+            optional=[
+                ContextFieldSpec(name='timeout_seconds', type='integer', description='Confirmation timeout metadata'),
+                ContextFieldSpec(name='default_action', type='string', description='approve or reject timeout default metadata'),
+                ContextFieldSpec(name='approve_label', type='string', description='Approve button label'),
+                ContextFieldSpec(name='reject_label', type='string', description='Reject button label'),
+                ContextFieldSpec(name='reply_to_message_id', type='integer', description='Optional reply target'),
+            ],
+        ),
+    )
+
+
+def _send_progress_definition() -> ActionDefinition:
+    return ActionDefinition(
+        kind='telegram.send_progress',
+        description='Send a compact structured progress/phase tracker message',
+        expects=ContextSpec(
+            required=[
+                ContextFieldSpec(name='chat_id', type='integer', description='Target chat id'),
+                ContextFieldSpec(name='title', type='string', description='Progress title'),
+                ContextFieldSpec(name='phases', type='array', description='Ordered unique phase labels'),
+                ContextFieldSpec(name='current_phase', type='integer', description='Current 1-based phase, or 0 while pending'),
+            ],
+            optional=[
+                ContextFieldSpec(name='status', type='string', description='pending|running|complete|failed'),
+                ContextFieldSpec(name='detail', type='string', description='Optional compact status detail'),
+                ContextFieldSpec(name='reply_to_message_id', type='integer', description='Optional reply target'),
+            ],
+        ),
+    )
+
+
+def _update_progress_definition() -> ActionDefinition:
+    return ActionDefinition(
+        kind='telegram.update_progress',
+        description='Update an existing structured progress tracker in place',
+        expects=ContextSpec(
+            required=[
+                ContextFieldSpec(name='chat_id', type='integer', description='Target chat id'),
+                ContextFieldSpec(name='message_id', type='integer', description='Bot-authored progress message id'),
+                ContextFieldSpec(name='title', type='string', description='Progress title'),
+                ContextFieldSpec(name='phases', type='array', description='Ordered unique phase labels'),
+                ContextFieldSpec(name='current_phase', type='integer', description='Current 1-based phase, or 0 while pending'),
+            ],
+            optional=[
+                ContextFieldSpec(name='status', type='string', description='pending|running|complete|failed'),
+                ContextFieldSpec(name='detail', type='string', description='Optional compact status detail'),
             ],
         ),
     )
@@ -290,7 +388,33 @@ def _project_and_build_events(
         finally:
             if owns_api:
                 _close_api(projection_api)
-    return [EventEnvelope.model_validate(item) for item in bridge.build_cb_events(update, source=source)]
+    return [
+        _enrich_structured_callback(EventEnvelope.model_validate(item))
+        for item in bridge.build_cb_events(update, source=source)
+    ]
+
+
+def _enrich_structured_callback(event: EventEnvelope) -> EventEnvelope:
+    if event.kind != 'telegram.callback_query.new':
+        return event
+    payload = event.attrs.get('data')
+    if not isinstance(payload, str):
+        return event
+    try:
+        parsed = parse_callback_data(payload)
+    except ValueError:
+        return event
+    return event.model_copy(
+        update={
+            'attrs': {
+                **event.attrs,
+                'interaction_kind': parsed.kind,
+                'correlation_id': parsed.correlation_id,
+                'interaction_action': parsed.action,
+                'interaction_source': parsed.source,
+            }
+        }
+    )
 
 
 def _make_send_message_executor(config: dict[str, Any]):
@@ -304,6 +428,157 @@ def _make_send_message_executor(config: dict[str, Any]):
                 reply_markup=action.args.get('reply_markup'),
             )
             return ActionResult(ok=True, code='telegram.send_message', outputs={'payload': result})
+        finally:
+            _close_api(api)
+
+    return executor
+
+
+def _edit_message(
+    api: Any,
+    action: ActionInvocation,
+    *,
+    text: str,
+    reply_markup: Any | None = None,
+) -> tuple[Any | None, bool]:
+    try:
+        return (
+            api.edit_message_text(
+                int(action.args['chat_id']),
+                int(action.args['message_id']),
+                text,
+                reply_markup=reply_markup,
+            ),
+            False,
+        )
+    except Exception as exc:
+        # Repeated taps, retried updates, and repeated progress observations may
+        # legitimately render the same state twice. Telegram reports that as an
+        # API error even though the desired state is already present.
+        if 'message is not modified' in str(exc).lower():
+            return None, True
+        raise
+
+
+def _make_decision_request_executor(config: dict[str, Any]):
+    def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
+        interaction = build_decision_request(
+            text=str(action.args['text']),
+            correlation_id=str(action.args['correlation_id']),
+            source=str(action.args['source']),
+            options=action.args['options'],
+            timeout_seconds=action.args.get('timeout_seconds'),
+            default_action=action.args.get('default_action'),
+        )
+        api = _build_api(config)
+        try:
+            result = api.send_message(
+                int(action.args['chat_id']),
+                interaction.text,
+                reply_to_message_id=(
+                    int(action.args['reply_to_message_id'])
+                    if action.args.get('reply_to_message_id') is not None
+                    else None
+                ),
+                reply_markup=interaction.reply_markup,
+            )
+            return ActionResult(
+                ok=True,
+                code='telegram.request_decision',
+                outputs={'payload': result, 'interaction': interaction.metadata},
+            )
+        finally:
+            _close_api(api)
+
+    return executor
+
+
+def _make_confirmation_request_executor(config: dict[str, Any]):
+    def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
+        interaction = build_confirmation_request(
+            text=str(action.args['text']),
+            correlation_id=str(action.args['correlation_id']),
+            source=str(action.args['source']),
+            timeout_seconds=action.args.get('timeout_seconds'),
+            default_action=action.args.get('default_action'),
+            approve_label=str(action.args.get('approve_label', 'Approve')),
+            reject_label=str(action.args.get('reject_label', 'Reject')),
+        )
+        api = _build_api(config)
+        try:
+            result = api.send_message(
+                int(action.args['chat_id']),
+                interaction.text,
+                reply_to_message_id=(
+                    int(action.args['reply_to_message_id'])
+                    if action.args.get('reply_to_message_id') is not None
+                    else None
+                ),
+                reply_markup=interaction.reply_markup,
+            )
+            return ActionResult(
+                ok=True,
+                code='telegram.request_confirmation',
+                outputs={'payload': result, 'interaction': interaction.metadata},
+            )
+        finally:
+            _close_api(api)
+
+    return executor
+
+
+def _render_progress_args(action: ActionInvocation) -> str:
+    return render_progress_message(
+        title=str(action.args['title']),
+        phases=action.args['phases'],
+        current_phase=int(action.args['current_phase']),
+        status=cast(ProgressStatus, str(action.args.get('status', 'running'))),
+        detail=str(action.args['detail']) if action.args.get('detail') is not None else None,
+    )
+
+
+def _make_send_progress_executor(config: dict[str, Any]):
+    def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
+        text = _render_progress_args(action)
+        api = _build_api(config)
+        try:
+            result = api.send_message(
+                int(action.args['chat_id']),
+                text,
+                reply_to_message_id=(
+                    int(action.args['reply_to_message_id'])
+                    if action.args.get('reply_to_message_id') is not None
+                    else None
+                ),
+            )
+            return ActionResult(
+                ok=True,
+                code='telegram.send_progress',
+                outputs={'payload': result, 'progress_text': text},
+            )
+        finally:
+            _close_api(api)
+
+    return executor
+
+
+def _make_update_progress_executor(config: dict[str, Any]):
+    def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
+        text = _render_progress_args(action)
+        api = _build_api(config)
+        try:
+            result, unchanged = _edit_message(api, action, text=text)
+            if unchanged:
+                return ActionResult(
+                    ok=True,
+                    code='telegram.update_progress.unchanged',
+                    outputs={'unchanged': True, 'progress_text': text},
+                )
+            return ActionResult(
+                ok=True,
+                code='telegram.update_progress',
+                outputs={'payload': result, 'progress_text': text},
+            )
         finally:
             _close_api(api)
 
@@ -326,24 +601,18 @@ def _make_edit_message_executor(config: dict[str, Any]):
     def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
         api = _build_api(config)
         try:
-            try:
-                result = api.edit_message_text(
-                    int(action.args['chat_id']),
-                    int(action.args['message_id']),
-                    str(action.args['text']),
-                    reply_markup=action.args.get('reply_markup'),
+            result, unchanged = _edit_message(
+                api,
+                action,
+                text=str(action.args['text']),
+                reply_markup=action.args.get('reply_markup'),
+            )
+            if unchanged:
+                return ActionResult(
+                    ok=True,
+                    code='telegram.edit_message_text.unchanged',
+                    outputs={'unchanged': True},
                 )
-            except Exception as exc:
-                # Repeated taps or a retried update can legitimately render the
-                # same screen twice. Telegram rejects that as an API error even
-                # though the desired state is already present.
-                if 'message is not modified' in str(exc).lower():
-                    return ActionResult(
-                        ok=True,
-                        code='telegram.edit_message_text.unchanged',
-                        outputs={'unchanged': True},
-                    )
-                raise
             return ActionResult(
                 ok=True,
                 code='telegram.edit_message_text',

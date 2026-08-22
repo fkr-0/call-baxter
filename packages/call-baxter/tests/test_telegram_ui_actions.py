@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import json
+
 import pytest
 
-from call_baxter.models import ActionInvocation
+from call_baxter.models import ActionInvocation, EventEnvelope
 from call_baxter.plugins import telegram
+from call_baxter.registry import Registry
+from call_baxter.runtime_actions import ActionRunner
+from call_baxter.store.db import Database
 from call_baxter.testing.fake_telegram import FakeTelegramApi
 
 
@@ -205,3 +211,170 @@ def test_fake_telegram_records_ui_action_scenarios() -> None:
     assert sent["reply_markup"] == markup
     assert edited["reply_markup"] == markup
     assert answered["callback_query_id"] == "cbq-1"
+
+
+def test_structured_interaction_actions_are_registered_for_rule_use() -> None:
+    registry = Registry()
+    telegram.register(registry, {"api_factory": "call_baxter.testing.fake_telegram:FakeTelegramApi"})
+
+    assert {
+        "telegram.request_decision",
+        "telegram.request_confirmation",
+        "telegram.send_progress",
+        "telegram.update_progress",
+    } <= set(registry.action_definitions)
+    decision = registry.action_definitions["telegram.request_decision"]
+    assert {field.name for field in decision.expects.required} == {
+        "chat_id",
+        "text",
+        "correlation_id",
+        "source",
+        "options",
+    }
+
+
+def test_decision_request_executor_builds_markup_and_returns_audit_metadata(monkeypatch) -> None:
+    api = FakeTelegramApi()
+    monkeypatch.setattr(telegram, "_build_api", lambda _config: api)
+    result = telegram._make_decision_request_executor({})(
+        ActionInvocation(
+            kind="telegram.request_decision",
+            args={
+                "chat_id": 123,
+                "text": "Choose",
+                "correlation_id": "decision-7",
+                "source": "agent.ops",
+                "options": [
+                    {"label": "Proceed", "action": "proceed"},
+                    {"label": "Stop", "action": "stop"},
+                ],
+                "timeout_seconds": 60,
+                "default_action": "stop",
+            },
+        ),
+        object(),
+    )
+
+    assert result.code == "telegram.request_decision"
+    assert result.outputs["interaction"] == {
+        "kind": "decision",
+        "correlation_id": "decision-7",
+        "source": "agent.ops",
+        "timeout_seconds": 60,
+        "default_action": "stop",
+        "actions": ["proceed", "stop"],
+    }
+    markup = json.loads(str(api.sent_messages[0]["reply_markup"]))
+    assert markup["inline_keyboard"][0][0]["callback_data"] == (
+        "cbx1|d|decision-7|proceed|agent.ops"
+    )
+
+
+def test_progress_actions_send_then_edit_compact_tracker(monkeypatch) -> None:
+    api = FakeTelegramApi()
+    monkeypatch.setattr(telegram, "_build_api", lambda _config: api)
+    send_result = telegram._make_send_progress_executor({})(
+        ActionInvocation(
+            kind="telegram.send_progress",
+            args={
+                "chat_id": 123,
+                "title": "Release",
+                "phases": ["Build", "Test", "Publish"],
+                "current_phase": 1,
+                "status": "running",
+            },
+        ),
+        object(),
+    )
+    update_result = telegram._make_update_progress_executor({})(
+        ActionInvocation(
+            kind="telegram.update_progress",
+            args={
+                "chat_id": 123,
+                "message_id": 999,
+                "title": "Release",
+                "phases": ["Build", "Test", "Publish"],
+                "current_phase": 2,
+                "status": "running",
+                "detail": "focused tests green",
+            },
+        ),
+        object(),
+    )
+
+    assert send_result.code == "telegram.send_progress"
+    assert api.sent_messages[0]["text"] == (
+        "Release [1/3] running\n▶ Build · ○ Test · ○ Publish"
+    )
+    assert update_result.code == "telegram.update_progress"
+    assert api.edited_messages[0]["text"] == (
+        "Release [2/3] running\n✓ Build · ▶ Test · ○ Publish\nfocused tests green"
+    )
+
+
+def test_structured_callback_is_enriched_for_rule_matching_and_replay() -> None:
+    event = EventEnvelope(
+        source="telegram",
+        kind="telegram.callback_query.new",
+        subject_ref="tg-callback:cbq-1",
+        occurred_at=datetime(2026, 8, 22, tzinfo=timezone.utc),
+        attrs={
+            "callback_query_id": "cbq-1",
+            "callback_ref": "tg-callback:cbq-1",
+            "data": "cbx1|c|release-074|approve|agent.release",
+            "raw_update": {},
+        },
+    )
+
+    enriched = telegram._enrich_structured_callback(event)
+
+    assert enriched.attrs["interaction_kind"] == "confirmation"
+    assert enriched.attrs["correlation_id"] == "release-074"
+    assert enriched.attrs["interaction_action"] == "approve"
+    assert enriched.attrs["interaction_source"] == "agent.release"
+
+
+def test_unstructured_callback_remains_backward_compatible() -> None:
+    event = EventEnvelope(
+        source="telegram",
+        kind="telegram.callback_query.new",
+        occurred_at=datetime(2026, 8, 22, tzinfo=timezone.utc),
+        attrs={"data": "legacy-action"},
+    )
+
+    assert telegram._enrich_structured_callback(event) == event
+
+
+def test_structured_action_runs_through_template_and_runtime_contract(tmp_path) -> None:
+    registry = Registry()
+    telegram.register(registry, {"api_factory": "call_baxter.testing.fake_telegram:FakeTelegramApi"})
+    db = Database(tmp_path / "state.db")
+    db.init_schema()
+    runner = ActionRunner(db=db, runtime_context=object())
+    event = EventEnvelope(
+        source="agent",
+        kind="telegram.message.new",
+        subject_ref="tg-message:1",
+        occurred_at=datetime(2026, 8, 22, tzinfo=timezone.utc),
+        attrs={"chat_id": 321, "correlation_id": "deploy-9"},
+    )
+    action = ActionInvocation(
+        kind="telegram.request_confirmation",
+        args={
+            "chat_id": "{{ event.attrs.chat_id }}",
+            "text": "Deploy now?",
+            "correlation_id": "{{ event.attrs.correlation_id }}",
+            "source": "agent.deploy",
+            "default_action": "reject",
+        },
+    )
+
+    refs, ok = runner.run_chain(action, event, registry)
+
+    assert ok is True
+    assert len(refs) == 1
+    stored = db.list_actions(kind="telegram.request_confirmation")
+    assert stored[0]["args"]["chat_id"] == 321
+    assert stored[0]["args"]["correlation_id"] == "deploy-9"
+    assert stored[0]["status"] == "ok"
+    assert stored[0]["result"]["outputs"]["interaction"]["source"] == "agent.deploy"

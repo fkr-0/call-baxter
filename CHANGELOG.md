@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Added reusable Telegram operator interaction actions for deterministic decisions,
+  auditable approve/reject confirmations, and compact progress trackers that can be
+  updated in place; structured callback metadata is normalized for rule matching and
+  replay without requiring YAML rules to hand-build inline-keyboard JSON.
+
 ## [0.7.4] - 2026-08-22
 
 ### Added
