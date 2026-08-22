@@ -1,9 +1,24 @@
 id: notify-telegram-callbacks
 enabled: true
+priority: 100
+conflict_group: telegram-callback-audit
 match:
   source: telegram
   kind: telegram.callback_query.new
+  attrs:
+    interaction_kind: confirmation
+variables:
+  chat_id: "{{ event.attrs.chat_id }}"
+  callback_ref: "{{ event.attrs.callback_ref }}"
+  correlation_id: "{{ event.attrs.correlation_id }}"
+  source: "{{ event.attrs.interaction_source }}"
+rate_limit:
+  key_attr: chat_id
+  max_count: 5
+  window_seconds: 60
 actions:
   - kind: log.write
     args:
-      message: "callback {{ event.attrs.data }} from {{ event.attrs.callback_ref }}"
+      message: >-
+        confirmation {{ vars.correlation_id }} from chat {{ vars.chat_id }}
+        callback {{ vars.callback_ref }} source {{ vars.source }}

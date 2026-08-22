@@ -48,6 +48,41 @@ This start version intentionally avoids depending on entry-point discovery, but 
 
 Configured plugin modules must expose a callable `register()` function. Event kinds, action kinds, ingress names, and poller names are unique runtime contracts; a second registration now rejects startup or reload rather than silently replacing the first implementation.
 
+## Deterministic rule policy
+
+Rule matching is independent of rule-directory iteration and caller list order. Matching
+candidates are evaluated by descending integer `priority` (default `0`), with lexical
+`rule.id` as the stable tie-breaker. Rules that do not opt into policy fields still all
+execute when they match; only their relative order is made deterministic.
+
+An optional `conflict_group` makes matching rules mutually exclusive for one event. The
+first candidate in deterministic rule order owns the group, and later matches in that
+group are recorded as `conflict_skipped`. Ownership is established before rate-limit
+evaluation, so a throttled or malformed higher-priority policy cannot silently fall
+through to a lower-priority action and create operator spam.
+
+Optional rule-level `rate_limit` uses a fixed UTC window and a scalar value selected by
+`key_attr` from `event.attrs` (dotted paths are supported). `max_count` successful policy
+admissions are allowed per `(rule id, typed key, window)`. Windows are aligned to Unix
+epoch boundaries using runtime receipt time, not caller-controlled event timestamps.
+Integer and non-empty string keys are supported and type-prefixed in storage; missing,
+`null`, boolean, container, or otherwise invalid keys fail closed without creating an
+action record. SQLite `BEGIN IMMEDIATE` serialization makes the counter shared across
+daemon threads and processes rather than giving each worker an independent bucket.
+
+Rules can define reusable `variables`. Variable definitions are resolved once from
+`event.*` and other `vars.*` values before actions run. References are validated for
+undefined names and cycles during rule load/reload, and runtime-missing event values
+fail closed instead of leaving template text in an operator action. Exact substitutions
+such as `{{ vars.chat }}` preserve integers, objects, lists, and `null` values; string
+interpolation converts resolved values to text. Existing `event.*` and action-follow-up
+`result.*` templates remain compatible.
+
+Policy decisions are separately persisted as `selected`, `conflict_skipped`,
+`rate_limited`, `rate_limit_key_missing`, or `rate_limit_key_invalid`. A `selected`
+outcome means policy admitted the rule; action success or failure remains authoritative
+in the existing durable action records.
+
 ## Reload integrity
 
 The runtime remembers the absolute configuration-file path. `POST /v1/reload` rereads that file, expands environment variables, loads every plugin, and strictly validates the full rule set before publishing any replacement state.

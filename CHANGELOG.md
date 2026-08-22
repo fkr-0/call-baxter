@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   auditable approve/reject confirmations, and compact progress trackers that can be
   updated in place; structured callback metadata is normalized for rule matching and
   replay without requiring YAML rules to hand-build inline-keyboard JSON.
+- Added deterministic rule priority with lexical rule-id tie-breaking, mutually exclusive
+  conflict groups, durable event-attribute keyed fixed-window rate limits, reusable strict
+  rule variables with exact-type substitutions, and durable policy-outcome audit records.
 
 ## [0.7.4] - 2026-08-22
 
