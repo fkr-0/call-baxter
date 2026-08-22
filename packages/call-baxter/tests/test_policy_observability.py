@@ -177,6 +177,7 @@ def test_phase4_event_policy_action_provenance_and_read_only_simulation(tmp_path
     ]
     selected_only = policy.list_outcomes(outcome="selected", limit=1)
     assert [item["outcome"] for item in selected_only["items"]] == ["selected"]
+    assert len(selected_only["items"][0]["actions"]) == 1
     assert audit["items"][0]["event"]["rule_set_fingerprint"] == event["rule_set_fingerprint"]
     assert [item["ref"] for item in audit["items"][0]["actions"]] == [
         action["ref"] for action in actions

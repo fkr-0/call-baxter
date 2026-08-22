@@ -512,7 +512,7 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
         outcome: str | None = None,
         limit: int = Query(default=100, ge=1, le=500),
     ) -> dict[str, Any]:
-        """List bounded policy outcomes correlated with their event and actions."""
+        """List bounded policy outcomes and bounded linked actions per event."""
         return policy_read().list_outcomes(
             event_ref=event_ref,
             rule_id=rule_id,

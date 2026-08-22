@@ -45,7 +45,7 @@ class PolicyReadService:
             ref = str(row['event_ref'])
             if ref not in events:
                 events[ref] = self.db.get_event(ref)
-                actions[ref] = self.db.list_actions(event_ref=ref)
+                actions[ref] = self.db.list_actions(event_ref=ref, limit=limit)
             event = events[ref]
             event_summary = None
             if event is not None:

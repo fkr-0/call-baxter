@@ -251,6 +251,7 @@ class Database:
         kind: str | None = None,
         *,
         event_ref: str | None = None,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         sql = 'SELECT * FROM actions'
         clauses: list[str] = []
@@ -264,6 +265,11 @@ class Database:
         if clauses:
             sql += ' WHERE ' + ' AND '.join(clauses)
         sql += ' ORDER BY id ASC'
+        if limit is not None:
+            if not 1 <= limit <= 500:
+                raise ValueError('action limit must be between 1 and 500')
+            sql += ' LIMIT ?'
+            params.append(limit)
         rows = self.query_all(sql, tuple(params))
         return [
             {

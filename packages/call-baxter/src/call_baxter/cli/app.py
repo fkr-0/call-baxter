@@ -95,7 +95,12 @@ class PolicyOutcomesCmd(BaseModel):
     event_ref: str | None = Field(default=None, description="Filter by persisted event ref")
     rule_id: str | None = Field(default=None, description="Filter by rule id")
     outcome: str | None = Field(default=None, description="Filter by policy outcome")
-    limit: int = Field(default=100, ge=1, le=500, description="Maximum outcomes to return")
+    limit: int = Field(
+        default=100,
+        ge=1,
+        le=500,
+        description="Maximum outcomes and linked actions per event to return",
+    )
 
     def cli_cmd(self) -> None:
         root = get_root_cli()
