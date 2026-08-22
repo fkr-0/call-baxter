@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
+
 from call_baxter.models import ActionResult, EventEnvelope
-from call_baxter.template import render_payload
+from call_baxter.template import render_payload, render_rule_variables
 
 
 def _event() -> EventEnvelope:
@@ -92,3 +94,32 @@ def test_render_payload_maps_missing_exact_optional_values_to_none() -> None:
 
     assert render_payload('{{ event.attrs.missing }}', _event()) is None
     assert render_payload('{{ result.outputs.missing }}', _event(), result) is None
+
+
+def test_render_rule_variables_supports_dependencies_nested_values_and_exact_types() -> None:
+    variables = render_rule_variables(
+        {
+            'chat': '{{ event.attrs.chat }}',
+            'chat_id': '{{ vars.chat.id }}',
+            'summary': {
+                'id': '{{ vars.chat_id }}',
+                'text': 'chat={{ vars.chat_id }} {{ event.attrs.text }}',
+            },
+        },
+        _event(),
+    )
+
+    assert variables == {
+        'chat': {'id': 99, 'type': 'private'},
+        'chat_id': 99,
+        'summary': {'id': 99, 'text': 'chat=99 hello'},
+    }
+    assert render_payload('{{ vars.summary }}', _event(), variables=variables) == {
+        'id': 99,
+        'text': 'chat=99 hello',
+    }
+
+
+def test_render_rule_variables_fails_closed_on_missing_event_values() -> None:
+    with pytest.raises(ValueError, match='event.attrs.missing'):
+        render_rule_variables({'chat': '{{ event.attrs.missing }}'}, _event())

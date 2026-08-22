@@ -29,6 +29,31 @@ CREATE TABLE IF NOT EXISTS actions (
 CREATE INDEX IF NOT EXISTS ix_actions_kind ON actions(kind);
 CREATE INDEX IF NOT EXISTS ix_actions_status ON actions(status);
 
+CREATE TABLE IF NOT EXISTS rule_rate_limits (
+  rule_id TEXT NOT NULL,
+  key_value TEXT NOT NULL,
+  window_start TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (rule_id, key_value)
+);
+CREATE INDEX IF NOT EXISTS ix_rule_rate_limits_window_start
+  ON rule_rate_limits(window_start);
+
+CREATE TABLE IF NOT EXISTS rule_policy_outcomes (
+  id INTEGER PRIMARY KEY,
+  event_ref TEXT NOT NULL,
+  rule_id TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  details_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (event_ref) REFERENCES events(ref) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS ix_rule_policy_outcomes_event_ref
+  ON rule_policy_outcomes(event_ref);
+CREATE INDEX IF NOT EXISTS ix_rule_policy_outcomes_rule_id
+  ON rule_policy_outcomes(rule_id);
+
 CREATE TABLE IF NOT EXISTS schedules (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,

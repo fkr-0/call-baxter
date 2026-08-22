@@ -15,8 +15,20 @@ class ActionRunner:
     db: Database
     runtime_context: Any
 
-    def run_chain(self, action: ActionInvocation, event: EventEnvelope, registry: Registry) -> tuple[list[str], bool]:
-        return self._run_chain(action, event, registry, parent_result=None)
+    def run_chain(
+        self,
+        action: ActionInvocation,
+        event: EventEnvelope,
+        registry: Registry,
+        variables: dict[str, Any] | None = None,
+    ) -> tuple[list[str], bool]:
+        return self._run_chain(
+            action,
+            event,
+            registry,
+            variables=variables,
+            parent_result=None,
+        )
 
     def _run_chain(
         self,
@@ -24,11 +36,19 @@ class ActionRunner:
         event: EventEnvelope,
         registry: Registry,
         *,
+        variables: dict[str, Any] | None,
         parent_result: ActionResult | None,
     ) -> tuple[list[str], bool]:
         refs: list[str] = []
         rendered = action.model_copy(
-            update={'args': render_payload(action.args, event, parent_result)}
+            update={
+                'args': render_payload(
+                    action.args,
+                    event,
+                    parent_result,
+                    variables=variables,
+                )
+            }
         )
         action_ref, result = self.execute(rendered, event=event, registry=registry)
         refs.append(action_ref)
@@ -38,6 +58,7 @@ class ActionRunner:
                 follow_up,
                 event,
                 registry,
+                variables=variables,
                 parent_result=result,
             )
             refs.extend(follow_refs)

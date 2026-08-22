@@ -55,8 +55,25 @@ def test_init_schema_upgrades_v2_database_with_schedule_claims(tmp_path):
 
     db.init_schema()
 
-    assert ver(db) == 3
+    assert ver(db) == 4
     table = db.query_one(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='schedule_claims'"
     )
     assert table is not None
+
+
+def test_init_schema_upgrades_v3_database_with_rule_policy_tables(tmp_path):
+    db = Database(tmp_path / "s.db")
+    with db.connect() as conn:
+        conn.execute("PRAGMA user_version = 3")
+
+    db.init_schema()
+
+    assert ver(db) == 4
+    tables = {
+        str(row["name"])
+        for row in db.query_all(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'rule_%'"
+        )
+    }
+    assert {"rule_rate_limits", "rule_policy_outcomes"} <= tables

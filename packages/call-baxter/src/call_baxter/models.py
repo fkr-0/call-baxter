@@ -1,11 +1,41 @@
 from __future__ import annotations
 
 from datetime import datetime
+import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
 
 from .context import ContextSpec
+
+
+_TEMPLATE_PATTERN = re.compile(r'\{\{\s*([^}]+?)\s*\}\}')
+_VARIABLE_NAME_PATTERN = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+_PATH_PATTERN = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$')
+_GROUP_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$')
+
+
+def _template_refs(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [match.group(1).strip() for match in _TEMPLATE_PATTERN.finditer(value)]
+    if isinstance(value, list):
+        refs: list[str] = []
+        for item in value:
+            refs.extend(_template_refs(item))
+        return refs
+    if isinstance(value, dict):
+        refs = []
+        for item in value.values():
+            refs.extend(_template_refs(item))
+        return refs
+    return []
+
+
+def _action_template_refs(action: 'ActionInvocation') -> list[str]:
+    refs = _template_refs(action.args)
+    for follow_up in (*action.on_success, *action.on_error):
+        refs.extend(_action_template_refs(follow_up))
+    return refs
 
 
 class EventDefinition(BaseModel):
@@ -62,6 +92,22 @@ class MatchSpec(BaseModel):
     attrs: dict[str, Any] = Field(default_factory=dict)
 
 
+class RateLimitSpec(BaseModel):
+    """Fixed-window rule limiter keyed by a scalar value from ``event.attrs``."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    key_attr: StrictStr
+    max_count: StrictInt = Field(gt=0)
+    window_seconds: StrictInt = Field(gt=0, le=31 * 24 * 60 * 60)
+
+    @model_validator(mode='after')
+    def validate_key_attr(self) -> 'RateLimitSpec':
+        if not _PATH_PATTERN.fullmatch(self.key_attr):
+            raise ValueError('rate_limit.key_attr must be a dotted event attribute path')
+        return self
+
+
 class RuleSpec(BaseModel):
     id: str
     enabled: bool = True
@@ -69,6 +115,81 @@ class RuleSpec(BaseModel):
     actions: list[ActionInvocation] = Field(default_factory=list)
     execution_mode: Literal['sequential', 'parallel'] = 'sequential'
     stop_on_error: bool = False
+    priority: StrictInt = Field(default=0, ge=-1_000_000, le=1_000_000)
+    conflict_group: StrictStr | None = None
+    rate_limit: RateLimitSpec | None = None
+    variables: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode='after')
+    def validate_policy(self) -> 'RuleSpec':
+        if self.conflict_group is not None and not _GROUP_PATTERN.fullmatch(self.conflict_group):
+            raise ValueError(
+                'conflict_group must be 1-128 letters, digits, dot, underscore, colon, or hyphen'
+            )
+        for name in self.variables:
+            if not _VARIABLE_NAME_PATTERN.fullmatch(name):
+                raise ValueError(f'invalid rule variable name: {name!r}')
+
+        graph: dict[str, set[str]] = {name: set() for name in self.variables}
+        for name, value in self.variables.items():
+            for ref in _template_refs(value):
+                if ref.startswith('vars.'):
+                    path = ref[len('vars.'):]
+                    if not _PATH_PATTERN.fullmatch(path):
+                        raise ValueError(f'invalid rule variable reference: {ref!r}')
+                    dependency = path.split('.', 1)[0]
+                    if dependency not in self.variables:
+                        raise ValueError(f'undefined rule variable: {dependency}')
+                    graph[name].add(dependency)
+                    continue
+                if ref in {'event.kind', 'event.source', 'event.subject_ref'}:
+                    continue
+                if ref.startswith('event.attrs.') and _PATH_PATTERN.fullmatch(
+                    ref[len('event.attrs.'):]
+                ):
+                    continue
+                raise ValueError(f'invalid rule variable template reference: {ref!r}')
+
+        visiting: set[str] = set()
+        visited: set[str] = set()
+
+        def visit(name: str) -> None:
+            if name in visited:
+                return
+            if name in visiting:
+                raise ValueError(f'recursive rule variable: {name}')
+            visiting.add(name)
+            for dependency in sorted(graph[name]):
+                visit(dependency)
+            visiting.remove(name)
+            visited.add(name)
+
+        for name in sorted(graph):
+            visit(name)
+
+        for action in self.actions:
+            for ref in _action_template_refs(action):
+                if not ref.startswith('vars.'):
+                    continue
+                path = ref[len('vars.'):]
+                if not _PATH_PATTERN.fullmatch(path):
+                    raise ValueError(f'invalid rule variable reference: {ref!r}')
+                root = path.split('.', 1)[0]
+                if root not in self.variables:
+                    raise ValueError(f'undefined rule variable: {root}')
+        return self
+
+
+class RulePolicyOutcome(BaseModel):
+    rule_id: str
+    outcome: Literal[
+        'selected',
+        'conflict_skipped',
+        'rate_limited',
+        'rate_limit_key_missing',
+        'rate_limit_key_invalid',
+    ]
+    details: dict[str, Any] = Field(default_factory=dict)
 
 
 class ScheduleSpec(BaseModel):
@@ -95,6 +216,7 @@ class PublishResult(BaseModel):
     event_ref: str
     matched_rule_ids: list[str] = Field(default_factory=list)
     action_refs: list[str] = Field(default_factory=list)
+    policy_outcomes: list[RulePolicyOutcome] = Field(default_factory=list)
 
 
 class RuleLoadResult(BaseModel):

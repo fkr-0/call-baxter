@@ -4,6 +4,7 @@ import json
 import sqlite3
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
@@ -14,6 +15,15 @@ from ..refs import make_action_ref, make_event_ref
 
 
 _SCHEMA_INIT_LOCK = Lock()
+
+
+@dataclass(frozen=True)
+class RateLimitDecision:
+    allowed: bool
+    count: int
+    limit: int
+    window_start: str
+    window_seconds: int
 
 
 def _enable_wal(conn: sqlite3.Connection) -> None:
@@ -28,7 +38,7 @@ def _enable_wal(conn: sqlite3.Connection) -> None:
 
 
 class Database:
-    CURRENT_SCHEMA_VERSION = 3
+    CURRENT_SCHEMA_VERSION = 4
 
     def __init__(self, database_url: str | Path):
         self.path = Path(database_url).expanduser().resolve()
@@ -152,6 +162,128 @@ class Database:
                 'args': json.loads(row['args_json']),
                 'result': json.loads(row['result_json']) if row['result_json'] else None,
                 'error': row['error'],
+            }
+            for row in rows
+        ]
+
+    def try_acquire_rule_rate_limit(
+        self,
+        *,
+        rule_id: str,
+        key_value: str,
+        max_count: int,
+        window_seconds: int,
+        now_iso: str | None = None,
+    ) -> RateLimitDecision:
+        current_iso = now_iso or self.now()
+        now = datetime.fromisoformat(current_iso)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        now = now.astimezone(timezone.utc)
+        bucket_epoch = int(now.timestamp()) // window_seconds * window_seconds
+        window_start = datetime.fromtimestamp(bucket_epoch, tz=timezone.utc).isoformat()
+        canonical_now = now.isoformat()
+        with self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            row = conn.execute(
+                '''
+                SELECT window_start, count
+                FROM rule_rate_limits
+                WHERE rule_id = ? AND key_value = ?
+                ''',
+                (rule_id, key_value),
+            ).fetchone()
+            if row is not None and str(row['window_start']) == window_start:
+                count = int(row['count'])
+                if count >= max_count:
+                    return RateLimitDecision(
+                        allowed=False,
+                        count=count,
+                        limit=max_count,
+                        window_start=window_start,
+                        window_seconds=window_seconds,
+                    )
+                count += 1
+                conn.execute(
+                    '''
+                    UPDATE rule_rate_limits
+                    SET count = ?, updated_at = ?
+                    WHERE rule_id = ? AND key_value = ?
+                    ''',
+                    (count, canonical_now, rule_id, key_value),
+                )
+            else:
+                count = 1
+                conn.execute(
+                    '''
+                    INSERT INTO rule_rate_limits (
+                      rule_id, key_value, window_start, count, updated_at
+                    ) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(rule_id, key_value) DO UPDATE SET
+                      window_start=excluded.window_start,
+                      count=excluded.count,
+                      updated_at=excluded.updated_at
+                    ''',
+                    (rule_id, key_value, window_start, count, canonical_now),
+                )
+        return RateLimitDecision(
+            allowed=True,
+            count=count,
+            limit=max_count,
+            window_start=window_start,
+            window_seconds=window_seconds,
+        )
+
+    def list_rule_rate_limits(self) -> list[dict[str, Any]]:
+        rows = self.query_all(
+            'SELECT * FROM rule_rate_limits ORDER BY rule_id ASC, key_value ASC'
+        )
+        return [
+            {
+                'rule_id': row['rule_id'],
+                'key_value': row['key_value'],
+                'window_start': row['window_start'],
+                'count': int(row['count']),
+                'updated_at': row['updated_at'],
+            }
+            for row in rows
+        ]
+
+    def record_rule_policy_outcome(
+        self,
+        *,
+        event_ref: str,
+        rule_id: str,
+        outcome: str,
+        details: dict[str, Any],
+    ) -> None:
+        self.execute(
+            '''
+            INSERT INTO rule_policy_outcomes (
+              event_ref, rule_id, outcome, details_json, created_at
+            ) VALUES (?, ?, ?, ?, ?)
+            ''',
+            (event_ref, rule_id, outcome, json.dumps(details), self.now()),
+        )
+
+    def list_rule_policy_outcomes(
+        self,
+        event_ref: str | None = None,
+    ) -> list[dict[str, Any]]:
+        sql = 'SELECT * FROM rule_policy_outcomes'
+        params: tuple[Any, ...] = ()
+        if event_ref is not None:
+            sql += ' WHERE event_ref = ?'
+            params = (event_ref,)
+        sql += ' ORDER BY id ASC'
+        rows = self.query_all(sql, params)
+        return [
+            {
+                'event_ref': row['event_ref'],
+                'rule_id': row['rule_id'],
+                'outcome': row['outcome'],
+                'details': json.loads(row['details_json']),
+                'created_at': row['created_at'],
             }
             for row in rows
         ]
@@ -412,7 +544,15 @@ class Database:
         return {'events_deleted': int(events_deleted), 'actions_deleted': int(actions_deleted)}
 
     _ALLOWED_TABLES = frozenset(
-        {'events', 'actions', 'schedules', 'schedule_claims', 'plugin_state'}
+        {
+            'events',
+            'actions',
+            'rule_rate_limits',
+            'rule_policy_outcomes',
+            'schedules',
+            'schedule_claims',
+            'plugin_state',
+        }
     )
 
     def table_count(self, table: str) -> int:
