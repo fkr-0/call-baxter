@@ -3,7 +3,17 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from .models import ActionDefinition, ActionExecutionContract, ActionInvocation, ActionResult, EventDefinition, EventEnvelope, IngressDefinition, PollerDefinition
+from .models import (
+    ActionDefinition,
+    ActionExecutionContract,
+    ActionExecutorAuthorizationIdentity,
+    ActionInvocation,
+    ActionResult,
+    EventDefinition,
+    EventEnvelope,
+    IngressDefinition,
+    PollerDefinition,
+)
 
 
 class RuntimeContext(Protocol):
@@ -21,6 +31,9 @@ class Registry:
         self.action_definitions: dict[str, ActionDefinition] = {}
         self.action_executors: dict[str, ActionExecutor] = {}
         self.action_execution_contracts: dict[str, ActionExecutionContract] = {}
+        self.action_executor_authorization_identities: dict[
+            str, ActionExecutorAuthorizationIdentity
+        ] = {}
         self.ingress_definitions: dict[str, IngressDefinition] = {}
         self.ingress_handlers: dict[str, IngressHandler] = {}
         self.poller_definitions: dict[str, PollerDefinition] = {}
@@ -37,12 +50,21 @@ class Registry:
         executor: ActionExecutor | None = None,
         *,
         execution_contract: ActionExecutionContract | None = None,
+        executor_authorization_identity: ActionExecutorAuthorizationIdentity | None = None,
     ) -> None:
         self._require_unique(self.action_definitions, definition.kind, 'action kind')
         self.action_definitions[definition.kind] = definition
-        self.action_execution_contracts[definition.kind] = (
-            execution_contract or ActionExecutionContract()
-        )
+        contract = execution_contract or ActionExecutionContract()
+        self.action_execution_contracts[definition.kind] = contract
+        if executor_authorization_identity is not None:
+            if contract.authorization_scope not in {'runtime_local', 'runtime_external'}:
+                raise ValueError(
+                    'executor authorization identity requires runtime-local or '
+                    f'runtime-external authorization: {definition.kind}'
+                )
+            self.action_executor_authorization_identities[definition.kind] = (
+                executor_authorization_identity
+            )
         if executor is not None:
             self.action_executors[definition.kind] = executor
 

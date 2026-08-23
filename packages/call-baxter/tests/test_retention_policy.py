@@ -5,6 +5,7 @@ from pathlib import Path
 
 from call_baxter.config import RetentionSpec, RuntimeFileConfig
 from call_baxter.runtime import build_runtime
+from call_baxter.runtime_policy import PolicyReadService
 from call_baxter.store.db import Database
 
 
@@ -46,3 +47,58 @@ def test_runtime_due_schedule_cycle_runs_configured_retention_cleanup(tmp_path: 
 
     assert runtime.db.list_events() == []
     assert runtime.db.get_plugin_state('system.retention', 'last_cleanup_at') is not None
+
+
+def test_orphaned_follow_up_after_action_retention_is_not_replay_eligible(
+    tmp_path: Path,
+) -> None:
+    rules_dir = tmp_path / 'rules.d'
+    rules_dir.mkdir()
+    (rules_dir / 'retention-chain.yml').write_text(
+        '''
+id: retention-chain
+match:
+  source: system
+  kind: system.heartbeat
+actions:
+  - kind: log.write
+    args:
+      message: root
+    on_success:
+      - kind: log.write
+        args:
+          message: retained-follow-up
+'''.strip()
+        + '\n',
+        encoding='utf-8',
+    )
+    runtime = build_runtime(
+        RuntimeFileConfig(
+            plugins=['call_baxter.plugins.system'],
+            rules_dir=str(rules_dir),
+        ),
+        tmp_path / 'retention-chain.db',
+    )
+    published = runtime.run_poller('system.heartbeat', {'message': 'tick'})
+    event_ref = published.emitted_refs[0]
+    actions = runtime.db.list_actions(event_ref=event_ref)
+    root_ref, follow_ref = [item['ref'] for item in actions]
+    runtime.db.execute('UPDATE actions SET created_at = ? WHERE ref = ?', (_iso(30), root_ref))
+    runtime.db.execute('UPDATE actions SET created_at = ? WHERE ref = ?', (_iso(1), follow_ref))
+
+    runtime.db.prune_history(
+        now_iso=datetime.now(timezone.utc).isoformat(),
+        event_retention_days=None,
+        action_retention_days=7,
+    )
+
+    retained = runtime.db.list_actions(event_ref=event_ref)
+    assert [item['ref'] for item in retained] == [follow_ref]
+    assert retained[0]['action_chain_ref'] is None
+    result = PolicyReadService(
+        runtime.db,
+        runtime.state,
+        runtime.rules,
+    ).action_replay_eligibility(event_ref, limit=10)
+    assert result.eligible_chain_count == 0
+    assert 'action_chain_evidence_mismatch' in result.chains[0].blockers

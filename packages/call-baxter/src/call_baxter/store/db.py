@@ -312,6 +312,7 @@ class Database:
         event_ref: str | None = None,
         rule_id: str | None = None,
         limit: int | None = None,
+        tolerate_corrupt_evidence: bool = False,
     ) -> list[dict[str, Any]]:
         sql = 'SELECT * FROM actions'
         clauses: list[str] = []
@@ -340,6 +341,7 @@ class Database:
             sql += ' LIMIT ?'
             params.append(limit)
         rows = self.query_all(sql, tuple(params))
+        decode_json = self._decode_json_evidence if tolerate_corrupt_evidence else json.loads
         return [
             {
                 'ref': row['ref'],
@@ -350,17 +352,29 @@ class Database:
                 'action_chain_ref': row['action_chain_ref'],
                 'rule_action_index': row['rule_action_index'],
                 'execution_provenance': (
-                    json.loads(row['execution_provenance_json'])
+                    decode_json(row['execution_provenance_json'])
                     if row['execution_provenance_json'] is not None
                     else None
                 ),
                 'status': row['status'],
-                'args': json.loads(row['args_json']),
-                'result': json.loads(row['result_json']) if row['result_json'] else None,
+                'args': decode_json(row['args_json']),
+                'result': (
+                    decode_json(row['result_json'])
+                    if row['result_json']
+                    else None
+                ),
                 'error': row['error'],
             }
             for row in rows
         ]
+
+    @staticmethod
+    def _decode_json_evidence(raw: str) -> Any:
+        """Decode persisted JSON without turning corrupted audit evidence into a 500."""
+        try:
+            return json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            return {'__invalid_json__': True}
 
     @staticmethod
     def _rule_rate_limit_window(

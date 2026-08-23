@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import importlib
+import re
 from typing import Any, cast
 
 from ..context import ContextFieldSpec, ContextSpec
 from ..models import (
     ActionDefinition,
     ActionExecutionContract,
+    ActionExecutorAuthorizationIdentity,
     ActionInvocation,
     ActionResult,
     EventDefinition,
@@ -38,20 +40,38 @@ _PROJECTION_CONTRACT = ActionExecutionContract(
     idempotency="unknown",
     retry_safety="unknown",
 )
+_TELEGRAM_API_BASE = 'https://api.telegram.org'
+_BOT_TOKEN_ID_PATTERN = re.compile(r'^(?P<bot_id>[1-9][0-9]*):[^\s:]+$')
 
 
 def register(registry: Registry, config: dict[str, Any] | None = None) -> None:
     cfg = config or {}
+    authorization_identity = _executor_authorization_identity(cfg)
     for definition in _event_definitions():
         registry.add_event_type(definition)
-    registry.add_action_type(_send_message_definition(), execution_contract=_REMOTE_MUTATION_CONTRACT, executor=_make_send_message_executor(cfg))
-    registry.add_action_type(_edit_message_definition(), execution_contract=_REMOTE_MUTATION_CONTRACT, executor=_make_edit_message_executor(cfg))
-    registry.add_action_type(_answer_callback_definition(), execution_contract=_REMOTE_MUTATION_CONTRACT, executor=_make_answer_callback_executor(cfg))
-    registry.add_action_type(_decision_request_definition(), execution_contract=_REMOTE_MUTATION_CONTRACT, executor=_make_decision_request_executor(cfg))
-    registry.add_action_type(_confirmation_request_definition(), execution_contract=_REMOTE_MUTATION_CONTRACT, executor=_make_confirmation_request_executor(cfg))
-    registry.add_action_type(_send_progress_definition(), execution_contract=_REMOTE_MUTATION_CONTRACT, executor=_make_send_progress_executor(cfg))
-    registry.add_action_type(_update_progress_definition(), execution_contract=_REMOTE_MUTATION_CONTRACT, executor=_make_update_progress_executor(cfg))
-    registry.add_action_type(_persist_update_definition(), execution_contract=_PROJECTION_CONTRACT, executor=_make_persist_update_executor(cfg))
+    remote_actions = (
+        (_send_message_definition(), _make_send_message_executor(cfg)),
+        (_edit_message_definition(), _make_edit_message_executor(cfg)),
+        (_answer_callback_definition(), _make_answer_callback_executor(cfg)),
+        (_decision_request_definition(), _make_decision_request_executor(cfg)),
+        (_confirmation_request_definition(), _make_confirmation_request_executor(cfg)),
+        (_send_progress_definition(), _make_send_progress_executor(cfg)),
+        (_update_progress_definition(), _make_update_progress_executor(cfg)),
+    )
+    for remote_definition, executor in remote_actions:
+        registry.add_action_type(
+            remote_definition,
+            execution_contract=_REMOTE_MUTATION_CONTRACT,
+            executor_authorization_identity=authorization_identity,
+            executor=executor,
+        )
+    # Projection may use per-invocation bot credentials and local storage details,
+    # so a config-level Telegram bot identity would not truthfully bind every run.
+    registry.add_action_type(
+        _persist_update_definition(),
+        execution_contract=_PROJECTION_CONTRACT,
+        executor=_make_persist_update_executor(cfg),
+    )
     registry.add_ingress(
         IngressDefinition(name='telegram.update', description='Handle a raw Telegram update from webhook-style ingress'),
         _make_ingress_handler(cfg),
@@ -59,6 +79,30 @@ def register(registry: Registry, config: dict[str, Any] | None = None) -> None:
     registry.add_poller(
         PollerDefinition(name='telegram.updates', description='Poll Telegram Bot API for updates and emit normalized events'),
         _make_poller_handler(cfg),
+    )
+
+
+def _executor_authorization_identity(
+    config: dict[str, Any],
+) -> ActionExecutorAuthorizationIdentity | None:
+    """Derive only the non-secret bot id actually selected by token auth."""
+    if config.get('api_factory') is not None:
+        return None
+    api_base = str(config.get('api_base', _TELEGRAM_API_BASE)).rstrip('/')
+    if api_base != _TELEGRAM_API_BASE:
+        # A custom Telegram-compatible endpoint can represent a different
+        # authorization realm. Do not infer a stable Telegram principal from
+        # token syntax alone when the remote authority is not the canonical API.
+        return None
+    token = config.get('bot_token')
+    if not isinstance(token, str):
+        return None
+    match = _BOT_TOKEN_ID_PATTERN.fullmatch(token)
+    if match is None:
+        return None
+    return ActionExecutorAuthorizationIdentity(
+        provider='telegram_bot',
+        subject=match.group('bot_id'),
     )
 
 
@@ -711,7 +755,7 @@ def _build_api(config: dict[str, Any]):
         raise ValueError('telegram plugin needs bot_token or api_factory for live actions/polling')
     client_module = importlib.import_module('tg_agent_cli.api.client')
     telegram_bot_api = client_module.TelegramBotApi
-    return telegram_bot_api(str(bot_token), str(config.get('api_base', 'https://api.telegram.org')))
+    return telegram_bot_api(str(bot_token), str(config.get('api_base', _TELEGRAM_API_BASE)))
 
 
 def _close_api(api: Any | None) -> None:

@@ -175,7 +175,9 @@ class ActionRunner:
                 rule_set_fingerprint=fingerprint,
                 policy_evaluator_version=evaluator_version,
                 executor_authorization_scope=contract.authorization_scope,
-                executor_authorization_identity=None,
+                executor_authorization_identity=(
+                    registry.action_executor_authorization_identities.get(action_kind)
+                ),
             ),
             executor_contract=contract,
             idempotency_identity=None,

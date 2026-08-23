@@ -6,6 +6,8 @@ from typing import Any
 from .models import (
     ActionExecutionContract,
     ActionExecutionProvenance,
+    ActionExecutorAuthorizationIdentity,
+    ActionResult,
     ActionReplayChainEligibility,
     ActionReplayEligibilityItem,
     ActionReplayEligibilityResult,
@@ -14,11 +16,13 @@ from .models import (
     PolicyReplayResult,
     PolicySimulationResult,
     RulePolicyOutcome,
+    RuleSpec,
 )
 from .rules import rule_set_fingerprint
 from .runtime_rules import POLICY_EVALUATOR_VERSION, RuleEngine
 from .runtime_state import RuntimeState
 from .store.db import Database
+from .template import render_payload, render_rule_variables
 
 
 _HISTORICAL_REPLAY_BLOCKER = (
@@ -147,18 +151,34 @@ class PolicyReadService:
         if not 1 <= limit <= 500:
             raise ValueError('action replay eligibility limit must be between 1 and 500')
 
+        registry_before, rules_before = self.state.snapshot()
+        contracts_before = dict(registry_before.action_execution_contracts)
+        identities_before = dict(
+            registry_before.action_executor_authorization_identities
+        )
         replay = self.replay_event(event_ref)
         stored = self.db.get_event(event_ref)
         if stored is None:
             raise KeyError(f'unknown event: {event_ref}')
+        event = self._stored_event(stored)
 
         registry, active_rules = self.state.snapshot()
+        contracts = dict(registry.action_execution_contracts)
+        identities = dict(registry.action_executor_authorization_identities)
         analysis_blockers: list[str] = []
         policy_eligible = replay.historical_replay and replay.outcomes_match is True
         if not policy_eligible:
             analysis_blockers.append('historical_policy_replay_not_eligible')
-        if rule_set_fingerprint(active_rules) != replay.active_rule_set_fingerprint:
+        if (
+            rule_set_fingerprint(rules_before) != replay.active_rule_set_fingerprint
+            or rule_set_fingerprint(active_rules) != replay.active_rule_set_fingerprint
+        ):
             analysis_blockers.append('active_runtime_changed_during_eligibility_analysis')
+            policy_eligible = False
+        if contracts_before != contracts or identities_before != identities:
+            analysis_blockers.append(
+                'active_executor_registry_changed_during_eligibility_analysis'
+            )
             policy_eligible = False
 
         selected_rule_ids = [
@@ -169,6 +189,7 @@ class PolicyReadService:
         remaining = limit
         truncated = False
         chains: list[ActionReplayChainEligibility] = []
+        active_by_id = {rule.id: rule for rule in active_rules}
 
         for rule_id in selected_rule_ids:
             count_row = self.db.query_one(
@@ -188,6 +209,7 @@ class PolicyReadService:
                 event_ref=event_ref,
                 rule_id=rule_id,
                 limit=take,
+                tolerate_corrupt_evidence=True,
             )
             remaining -= len(action_rows)
             if len(action_rows) < total_for_rule:
@@ -198,18 +220,39 @@ class PolicyReadService:
                 chain_ref = str(action.get('action_chain_ref') or action['ref'])
                 grouped.setdefault(chain_ref, []).append(action)
 
+            if len(action_rows) == total_for_rule:
+                analysis_blockers.extend(
+                    self._missing_action_chain_blockers(
+                        grouped,
+                        rule=active_by_id.get(rule_id),
+                    )
+                )
+
             for chain_ref, action_group in grouped.items():
+                chain_evidence_blockers = self._action_chain_evidence_blockers(
+                    action_group,
+                    chain_ref=chain_ref,
+                    event_ref=event_ref,
+                    rule_id=rule_id,
+                    rule=active_by_id.get(rule_id),
+                    event=event,
+                )
                 items = [
                     self._action_eligibility_item(
                         action,
                         stored=stored,
-                        registry_contracts=registry.action_execution_contracts,
+                        registry_contracts=contracts,
+                        registry_authorization_identities=identities,
                         policy_eligible=policy_eligible,
+                        evidence_blockers=chain_evidence_blockers,
                     )
                     for action in action_group
                 ]
                 chain_blockers = self._ordered_unique(
-                    blocker for item in items for blocker in item.blockers
+                    [
+                        *chain_evidence_blockers,
+                        *(blocker for item in items for blocker in item.blockers),
+                    ]
                 )
                 chains.append(
                     ActionReplayChainEligibility(
@@ -253,9 +296,13 @@ class PolicyReadService:
         *,
         stored: dict[str, Any],
         registry_contracts: dict[str, ActionExecutionContract],
+        registry_authorization_identities: dict[
+            str, ActionExecutorAuthorizationIdentity
+        ],
         policy_eligible: bool,
+        evidence_blockers: list[str],
     ) -> ActionReplayEligibilityItem:
-        blockers: list[str] = []
+        blockers: list[str] = list(evidence_blockers)
         if not policy_eligible:
             blockers.append('historical_policy_replay_not_eligible')
 
@@ -267,9 +314,7 @@ class PolicyReadService:
                 action_chain_ref=action.get('action_chain_ref'),
                 rule_id=action.get('rule_id'),
                 rule_action_index=action.get('rule_action_index'),
-                blockers=['execution_provenance_missing'] if policy_eligible else cls._ordered_unique(
-                    [*blockers, 'execution_provenance_missing']
-                ),
+                blockers=cls._ordered_unique([*blockers, 'execution_provenance_missing']),
             )
 
         try:
@@ -299,12 +344,19 @@ class PolicyReadService:
             blockers.append('authorization_context_mismatch')
 
         active_contract = registry_contracts.get(str(action['kind']))
+        active_identity = registry_authorization_identities.get(str(action['kind']))
         if active_contract is None:
             blockers.append('executor_contract_unknown')
         else:
             if active_contract != provenance.executor_contract:
                 blockers.append('executor_contract_changed')
-            blockers.extend(cls._executor_contract_blockers(active_contract, provenance))
+            blockers.extend(
+                cls._executor_contract_blockers(
+                    active_contract,
+                    provenance,
+                    active_identity=active_identity,
+                )
+            )
 
         return ActionReplayEligibilityItem(
             ref=str(action['ref']),
@@ -318,6 +370,7 @@ class PolicyReadService:
             authorization=authorization,
             recorded_executor_contract=provenance.executor_contract,
             active_executor_contract=active_contract,
+            active_executor_authorization_identity=active_identity,
             idempotency_identity=provenance.idempotency_identity,
         )
 
@@ -325,6 +378,8 @@ class PolicyReadService:
     def _executor_contract_blockers(
         contract: ActionExecutionContract,
         provenance: ActionExecutionProvenance,
+        *,
+        active_identity: ActionExecutorAuthorizationIdentity | None,
     ) -> list[str]:
         blockers: list[str] = []
         safety = contract.replay_safety
@@ -362,10 +417,154 @@ class PolicyReadService:
             blockers.append('executor_idempotency_unsupported')
         if contract.retry_safety == 'unsafe':
             blockers.append('executor_retry_unsafe')
-        if contract.authorization_scope in {'runtime_local', 'runtime_external', 'unknown'}:
-            if provenance.authorization.executor_authorization_identity is None:
+        recorded_identity = provenance.authorization.executor_authorization_identity
+        if contract.authorization_scope == 'selected_rule_policy':
+            if recorded_identity is not None:
+                blockers.append('executor_authorization_identity_unexpected')
+            if active_identity is not None:
+                blockers.append('executor_authorization_identity_registry_inconsistent')
+        elif contract.authorization_scope in {'runtime_local', 'runtime_external', 'unknown'}:
+            if recorded_identity is None:
                 blockers.append('executor_authorization_identity_not_recorded')
+            if active_identity is None:
+                blockers.append('executor_authorization_identity_not_available')
+            elif recorded_identity is not None and active_identity != recorded_identity:
+                blockers.append('executor_authorization_identity_changed')
         return blockers
+
+    @staticmethod
+    def _action_chain_evidence_blockers(
+        action_group: list[dict[str, Any]],
+        *,
+        chain_ref: str,
+        event_ref: str,
+        rule_id: str,
+        rule: RuleSpec | None,
+        event: EventEnvelope,
+    ) -> list[str]:
+        """Validate recorded chain topology against the unchanged active rule contract."""
+        mismatch = ['action_chain_evidence_mismatch']
+        if not action_group or rule is None:
+            return mismatch
+
+        indexes = {action.get('rule_action_index') for action in action_group}
+        if len(indexes) != 1:
+            return mismatch
+        action_index = next(iter(indexes))
+        if (
+            not isinstance(action_index, int)
+            or action_index < 0
+            or action_index >= len(rule.actions)
+        ):
+            return mismatch
+
+        roots = [
+            action
+            for action in action_group
+            if str(action.get('ref')) == chain_ref
+            and action.get('action_chain_ref') == chain_ref
+        ]
+        if len(roots) != 1:
+            return mismatch
+        root = roots[0]
+        if action_group[0] is not root:
+            return mismatch
+
+        for action in action_group:
+            if action.get('event_ref') != event_ref or action.get('rule_id') != rule_id:
+                return mismatch
+            if action.get('action_chain_ref') != chain_ref:
+                return mismatch
+            result = action.get('result')
+            if not isinstance(result, dict) or not isinstance(result.get('ok'), bool):
+                return mismatch
+            expected_status = 'ok' if result['ok'] else 'error'
+            if action.get('status') != expected_status:
+                return mismatch
+
+        root_result = root.get('result')
+        assert isinstance(root_result, dict)
+        configured_root = rule.actions[action_index]
+        try:
+            variables = render_rule_variables(rule.variables, event)
+            expected_root_args = render_payload(
+                configured_root.args,
+                event,
+                variables=variables,
+            )
+            expected_root_subject = configured_root.subject_ref or event.subject_ref
+            if (
+                root.get('args') != expected_root_args
+                or root.get('subject_ref') != expected_root_subject
+            ):
+                return mismatch
+            result_model = ActionResult.model_validate(root_result)
+        except Exception:
+            return mismatch
+        follow_ups = (
+            configured_root.on_success if root_result['ok'] else configured_root.on_error
+        )
+        expected_kinds = [configured_root.kind, *(item.kind for item in follow_ups)]
+        actual_kinds = [str(action.get('kind')) for action in action_group]
+        if actual_kinds != expected_kinds:
+            return mismatch
+        for recorded, configured in zip(action_group[1:], follow_ups, strict=True):
+            try:
+                expected_args = render_payload(
+                    configured.args,
+                    event,
+                    result_model,
+                    variables=variables,
+                )
+            except Exception:
+                return mismatch
+            expected_subject = configured.subject_ref or event.subject_ref
+            if (
+                recorded.get('args') != expected_args
+                or recorded.get('subject_ref') != expected_subject
+            ):
+                return mismatch
+        return []
+
+    @staticmethod
+    def _missing_action_chain_blockers(
+        grouped: dict[str, list[dict[str, Any]]],
+        *,
+        rule: RuleSpec | None,
+    ) -> list[str]:
+        """Detect fully missing top-level chains without poisoning intact siblings."""
+        if rule is None or not rule.actions:
+            return []
+        roots_by_index: dict[int, dict[str, Any]] = {}
+        for chain_ref, group in grouped.items():
+            for action in group:
+                index = action.get('rule_action_index')
+                if (
+                    isinstance(index, int)
+                    and action.get('ref') == chain_ref
+                    and action.get('action_chain_ref') == chain_ref
+                ):
+                    roots_by_index.setdefault(index, action)
+                    break
+
+        missing: list[str] = []
+        for index in range(len(rule.actions)):
+            root = roots_by_index.get(index)
+            if root is None:
+                missing.append(
+                    f'selected_rule_action_chain_evidence_missing:{rule.id}:{index}'
+                )
+                if rule.stop_on_error:
+                    break
+                continue
+            if not rule.stop_on_error:
+                continue
+            result = root.get('result')
+            if not isinstance(result, dict) or not isinstance(result.get('ok'), bool):
+                break
+            if result['ok'] is False:
+                break
+        return missing
 
     @staticmethod
     def _ordered_unique(values: Any) -> list[str]:

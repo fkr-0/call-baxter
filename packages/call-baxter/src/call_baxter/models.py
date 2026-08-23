@@ -77,6 +77,23 @@ class ActionExecutionContract(BaseModel):
     retry_safety: Literal['safe', 'unsafe', 'unknown'] = 'unknown'
 
 
+ACTION_EXECUTOR_AUTHORIZATION_IDENTITY_VERSION = (
+    'action-executor-authorization-identity/1'
+)
+
+
+class ActionExecutorAuthorizationIdentity(BaseModel):
+    """Non-secret stable executor principal evidence derived from active credentials."""
+
+    model_config = ConfigDict(extra='forbid', frozen=True)
+
+    version: Literal['action-executor-authorization-identity/1'] = (
+        'action-executor-authorization-identity/1'
+    )
+    provider: Literal['telegram_bot']
+    subject: StrictStr = Field(min_length=1)
+
+
 ACTION_EXECUTION_PROVENANCE_VERSION = 'action-execution-provenance/1'
 
 
@@ -96,7 +113,7 @@ class ActionAuthorizationContext(BaseModel):
         'runtime_external',
         'unknown',
     ]
-    executor_authorization_identity: StrictStr | None = None
+    executor_authorization_identity: ActionExecutorAuthorizationIdentity | None = None
 
 
 class ActionExecutionProvenance(BaseModel):
@@ -342,6 +359,7 @@ class ActionReplayEligibilityItem(BaseModel):
     authorization: ActionAuthorizationContext | None = None
     recorded_executor_contract: ActionExecutionContract | None = None
     active_executor_contract: ActionExecutionContract | None = None
+    active_executor_authorization_identity: ActionExecutorAuthorizationIdentity | None = None
     idempotency_identity: str | None = None
 
 

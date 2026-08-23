@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from call_baxter.models import ActionExecutionContract
+from call_baxter.models import (
+    ActionExecutionContract,
+    ActionExecutorAuthorizationIdentity,
+)
 from call_baxter.plugins import (
     caldav,
     docker_watch,
@@ -92,3 +95,47 @@ def test_registry_defaults_unclassified_custom_action_contract_to_unknown() -> N
     assert contract.authorization_scope == "unknown"
     assert contract.idempotency == "unknown"
     assert contract.retry_safety == "unknown"
+
+
+def test_telegram_executor_authorization_identity_uses_bot_id_without_persisting_token() -> None:
+    registry = Registry()
+    telegram.register(
+        registry,
+        {"bot_token": "123456789:phase7-secret-token-material"},
+    )
+
+    expected = ActionExecutorAuthorizationIdentity(
+        provider="telegram_bot",
+        subject="123456789",
+    )
+    remote_mutations = {
+        "telegram.answer_callback_query",
+        "telegram.edit_message_text",
+        "telegram.request_confirmation",
+        "telegram.request_decision",
+        "telegram.send_message",
+        "telegram.send_progress",
+        "telegram.update_progress",
+    }
+    assert {
+        kind
+        for kind, identity in registry.action_executor_authorization_identities.items()
+        if identity == expected
+    } == remote_mutations
+    assert "telegram.persist_update" not in registry.action_executor_authorization_identities
+    assert "phase7-secret-token-material" not in repr(
+        registry.action_executor_authorization_identities
+    )
+
+
+def test_telegram_executor_authorization_identity_is_unknown_for_factory_backends() -> None:
+    registry = Registry()
+    telegram.register(
+        registry,
+        {
+            "bot_token": "123456789:unused-when-factory-is-configured",
+            "api_factory": "call_baxter.testing.fake_telegram:FakeTelegramApi",
+        },
+    )
+
+    assert registry.action_executor_authorization_identities == {}

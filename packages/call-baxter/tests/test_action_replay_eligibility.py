@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import copy
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -9,8 +10,12 @@ from call_baxter.cli.app import run_cli
 from call_baxter.config import RuntimeFileConfig
 from call_baxter.daemon.app import create_app
 from call_baxter.models import ActionExecutionContract, ActionInvocation
+from call_baxter.plugins import telegram
+from call_baxter.registry import Registry
 from call_baxter.runtime import build_runtime
 from call_baxter.runtime_policy import PolicyReadService
+from call_baxter.runtime_state import PreparedRuntimeState
+from call_baxter.testing.fake_telegram import FakeTelegramApi
 
 
 def _callback(update_id: int) -> dict[str, object]:
@@ -187,7 +192,10 @@ def test_action_execution_provenance_and_chain_eligibility_are_fail_closed_and_z
 
     legacy_chain = by_ref[legacy_ref]
     assert legacy_chain["eligible"] is False
-    assert legacy_chain["actions"][0]["blockers"] == ["execution_provenance_missing"]
+    assert legacy_chain["actions"][0]["blockers"] == [
+        "action_chain_evidence_mismatch",
+        "execution_provenance_missing",
+    ]
 
     assert runtime.db.table_count("actions") == before["actions"]
     assert runtime.db.table_count("rule_policy_outcomes") == before["outcomes"]
@@ -218,6 +226,273 @@ def test_unknown_or_changed_executor_contract_fails_closed(tmp_path: Path) -> No
     assert audit_chain.eligible is False
     assert "executor_contract_changed" in audit_chain.actions[0].blockers
     assert "executor_replay_safety_unknown" in audit_chain.actions[0].blockers
+
+
+def test_malformed_and_unsupported_provenance_fail_closed_without_breaking_audit(
+    tmp_path: Path,
+) -> None:
+    config, db_path = _runtime_files(tmp_path)
+    runtime = build_runtime(RuntimeFileConfig.load(config), db_path)
+    event_ref = runtime.run_ingress("telegram.update", _callback(61004)).emitted_refs[0]
+    audit = next(
+        item
+        for item in runtime.list_actions()
+        if item["rule_id"] == "operator-independent-audit"
+    )
+
+    runtime.db.execute(
+        "UPDATE actions SET execution_provenance_json = ? WHERE ref = ?",
+        ("{not-json", audit["ref"]),
+    )
+    malformed = PolicyReadService(
+        runtime.db,
+        runtime.state,
+        runtime.rules,
+    ).action_replay_eligibility(event_ref, limit=10)
+    malformed_item = next(
+        item
+        for chain in malformed.chains
+        for item in chain.actions
+        if item.ref == audit["ref"]
+    )
+    assert "execution_provenance_invalid_or_unsupported" in malformed_item.blockers
+
+    original = audit["execution_provenance"]
+    assert isinstance(original, dict)
+    original["version"] = "action-execution-provenance/999"
+    runtime.db.execute(
+        "UPDATE actions SET execution_provenance_json = ? WHERE ref = ?",
+        (json.dumps(original), audit["ref"]),
+    )
+    unsupported = PolicyReadService(
+        runtime.db,
+        runtime.state,
+        runtime.rules,
+    ).action_replay_eligibility(event_ref, limit=10)
+    unsupported_item = next(
+        item
+        for chain in unsupported.chains
+        for item in chain.actions
+        if item.ref == audit["ref"]
+    )
+    assert "execution_provenance_invalid_or_unsupported" in unsupported_item.blockers
+
+    original["version"] = "action-execution-provenance/1"
+    original["executor_contract"]["version"] = "action-executor-contract/999"
+    runtime.db.execute(
+        "UPDATE actions SET execution_provenance_json = ? WHERE ref = ?",
+        (json.dumps(original), audit["ref"]),
+    )
+    unsupported_contract = PolicyReadService(
+        runtime.db,
+        runtime.state,
+        runtime.rules,
+    ).action_replay_eligibility(event_ref, limit=10)
+    unsupported_contract_item = next(
+        item
+        for chain in unsupported_contract.chains
+        for item in chain.actions
+        if item.ref == audit["ref"]
+    )
+    assert (
+        "execution_provenance_invalid_or_unsupported"
+        in unsupported_contract_item.blockers
+    )
+
+
+def test_action_chain_kind_tamper_fails_closed_even_when_executor_contract_is_unchanged(
+    tmp_path: Path,
+) -> None:
+    config, db_path = _runtime_files(tmp_path)
+    runtime = build_runtime(RuntimeFileConfig.load(config), db_path)
+    event_ref = runtime.run_ingress("telegram.update", _callback(61005)).emitted_refs[0]
+    confirmation = next(
+        item
+        for item in runtime.list_actions()
+        if item["kind"] == "telegram.request_confirmation"
+    )
+
+    runtime.db.execute(
+        "UPDATE actions SET kind = ? WHERE ref = ?",
+        ("telegram.request_decision", confirmation["ref"]),
+    )
+    result = PolicyReadService(
+        runtime.db,
+        runtime.state,
+        runtime.rules,
+    ).action_replay_eligibility(event_ref, limit=10)
+    chain = next(
+        chain for chain in result.chains if chain.action_chain_ref == confirmation["ref"]
+    )
+    assert "action_chain_evidence_mismatch" in chain.blockers
+    root = chain.actions[0]
+    assert root.recorded_executor_contract == root.active_executor_contract
+    assert "executor_contract_changed" not in root.blockers
+
+
+def test_action_args_tamper_and_fully_missing_sibling_chain_fail_closed(
+    tmp_path: Path,
+) -> None:
+    config, db_path = _runtime_files(tmp_path)
+    rules_dir = tmp_path / "rules.d"
+    (rules_dir / "audit.yml").write_text(
+        """
+id: operator-independent-audit
+priority: 50
+match:
+  source: telegram
+  kind: telegram.callback_query.new
+  attrs:
+    interaction_kind: confirmation
+    interaction_action: approve
+actions:
+  - kind: log.write
+    args:
+      message: independent-selected-rule
+  - kind: log.write
+    args:
+      message: second-independent-action
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    runtime = build_runtime(RuntimeFileConfig.load(config), db_path)
+    event_ref = runtime.run_ingress("telegram.update", _callback(61008)).emitted_refs[0]
+    audit_actions = [
+        item
+        for item in runtime.list_actions()
+        if item["rule_id"] == "operator-independent-audit"
+    ]
+    first, second = audit_actions
+
+    runtime.db.execute(
+        "UPDATE actions SET args_json = ? WHERE ref = ?",
+        (json.dumps({"message": "tampered"}), first["ref"]),
+    )
+    runtime.db.execute("DELETE FROM actions WHERE ref = ?", (second["ref"],))
+
+    result = PolicyReadService(
+        runtime.db,
+        runtime.state,
+        runtime.rules,
+    ).action_replay_eligibility(event_ref, limit=10)
+    first_chain = next(
+        chain for chain in result.chains if chain.action_chain_ref == first["ref"]
+    )
+    assert "action_chain_evidence_mismatch" in first_chain.blockers
+    assert (
+        "selected_rule_action_chain_evidence_missing:operator-independent-audit:1"
+        in result.blockers
+    )
+
+
+def test_executor_registry_contract_drift_during_analysis_fails_closed(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    config, db_path = _runtime_files(tmp_path)
+    runtime = build_runtime(RuntimeFileConfig.load(config), db_path)
+    event_ref = runtime.run_ingress("telegram.update", _callback(61006)).emitted_refs[0]
+    service = PolicyReadService(runtime.db, runtime.state, runtime.rules)
+    original_replay = service.replay_event
+
+    def replay_then_reload(ref: str):
+        replay = original_replay(ref)
+        registry, rules = runtime.state.snapshot()
+        replacement: Registry = copy.copy(registry)
+        replacement.action_execution_contracts = dict(registry.action_execution_contracts)
+        replacement.action_execution_contracts["log.write"] = ActionExecutionContract()
+        prepared = PreparedRuntimeState(
+            config=runtime.state.config,
+            registry=replacement,
+            rule_specs=rules,
+            result={},
+        )
+        runtime.state.commit_reload(prepared)
+        return replay
+
+    monkeypatch.setattr(service, "replay_event", replay_then_reload)
+    result = service.action_replay_eligibility(event_ref, limit=10)
+
+    assert result.all_selected_chains_eligible is False
+    assert "active_executor_registry_changed_during_eligibility_analysis" in result.blockers
+
+
+def test_telegram_bot_authorization_identity_is_recorded_validated_and_secret_free(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    config, db_path = _runtime_files(tmp_path)
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            "      api_factory: call_baxter.testing.fake_telegram:FakeTelegramApi",
+            "      bot_token: 123456789:phase7-secret-token-material",
+        ),
+        encoding="utf-8",
+    )
+    fake_apis: list[FakeTelegramApi] = []
+
+    def fake_build_api(_config):
+        api = FakeTelegramApi()
+        fake_apis.append(api)
+        return api
+
+    monkeypatch.setattr(telegram, "_build_api", fake_build_api)
+    runtime = build_runtime(RuntimeFileConfig.load(config), db_path)
+    event_ref = runtime.run_ingress("telegram.update", _callback(61007)).emitted_refs[0]
+    actions = runtime.list_actions()
+    confirmation = next(
+        item for item in actions if item["kind"] == "telegram.request_confirmation"
+    )
+    authorization = confirmation["execution_provenance"]["authorization"]
+    assert authorization["executor_authorization_identity"] == {
+        "version": "action-executor-authorization-identity/1",
+        "provider": "telegram_bot",
+        "subject": "123456789",
+    }
+    assert "phase7-secret-token-material" not in json.dumps(
+        confirmation["execution_provenance"],
+        sort_keys=True,
+    )
+    assert confirmation["execution_provenance"]["idempotency_identity"] is None
+
+    api_builds_before = len(fake_apis)
+    writes_before = runtime.db.table_count("actions")
+    result = PolicyReadService(
+        runtime.db,
+        runtime.state,
+        runtime.rules,
+    ).action_replay_eligibility(event_ref, limit=10)
+    assert len(fake_apis) == api_builds_before
+    assert runtime.db.table_count("actions") == writes_before
+    chain = next(
+        chain for chain in result.chains if chain.action_chain_ref == confirmation["ref"]
+    )
+    root = chain.actions[0]
+    assert "executor_authorization_identity_not_recorded" not in root.blockers
+    assert root.active_executor_authorization_identity == root.authorization.executor_authorization_identity
+    assert "executor_non_idempotent" in root.blockers
+    assert "executor_idempotency_unsupported" in root.blockers
+
+    registry, _ = runtime.state.snapshot()
+    registry.action_executor_authorization_identities[
+        "telegram.request_confirmation"
+    ] = type(root.active_executor_authorization_identity)(
+        provider="telegram_bot",
+        subject="987654321",
+    )
+    changed = PolicyReadService(
+        runtime.db,
+        runtime.state,
+        runtime.rules,
+    ).action_replay_eligibility(event_ref, limit=10)
+    changed_root = next(
+        item
+        for chain in changed.chains
+        for item in chain.actions
+        if item.ref == confirmation["ref"]
+    )
+    assert "executor_authorization_identity_changed" in changed_root.blockers
 
 
 def test_action_replay_eligibility_daemon_client_cli_is_authenticated_and_bounded(
