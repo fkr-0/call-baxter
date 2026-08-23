@@ -47,6 +47,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   authenticated bounded policy read service, daemon, client, and CLI expose deterministic
   zero-write eligibility explanations without executing actions, contacting plugins, or changing
   historical policy replay semantics; no action execution replay endpoint was added.
+- Hardened schema-v7 replay-eligibility evidence against malformed/unsupported provenance,
+  executor-contract and action-chain drift, action-kind tampering, atomic registry reloads, and
+  retention-orphaned follow-up rows. Runtime-authorized Telegram mutations can now snapshot and
+  revalidate the non-secret bot account id derived from an actual configured Bot API token without
+  persisting token material; factory-backed or otherwise unprovable executor identities remain
+  unknown. No current side-effecting built-in gained replay eligibility: Telegram, CalDAV, Docker,
+  MQTT, configurable HTTP/zrok, and Sonic operations still lack an executor-enforced durable replay
+  idempotency key (or remain otherwise unknown/non-idempotent), while `log.write` keeps its existing
+  pure/read-only eligibility. Replay analysis remains zero-write and no replay execution endpoint
+  was added.
 
 ## [0.7.4] - 2026-08-22
 
