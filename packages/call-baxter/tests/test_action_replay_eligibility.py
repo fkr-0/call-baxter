@@ -474,7 +474,7 @@ def test_telegram_bot_authorization_identity_is_recorded_validated_and_secret_fr
     config.write_text(
         config.read_text(encoding="utf-8").replace(
             "      api_factory: call_baxter.testing.fake_telegram:FakeTelegramApi",
-            "      bot_token: 123456789:phase7-secret-token-material",
+            "      bot_token: 123456789:p7fixture",
         ),
         encoding="utf-8",
     )
@@ -498,7 +498,7 @@ def test_telegram_bot_authorization_identity_is_recorded_validated_and_secret_fr
         "provider": "telegram_bot",
         "subject": "123456789",
     }
-    assert "phase7-secret-token-material" not in json.dumps(
+    assert "p7fixture" not in json.dumps(
         confirmation["execution_provenance"],
         sort_keys=True,
     )

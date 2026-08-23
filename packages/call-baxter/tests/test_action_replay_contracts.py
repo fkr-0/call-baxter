@@ -101,7 +101,7 @@ def test_telegram_executor_authorization_identity_uses_bot_id_without_persisting
     registry = Registry()
     telegram.register(
         registry,
-        {"bot_token": "123456789:phase7-secret-token-material"},
+        {"bot_token": "123456789:p7fixture"},
     )
 
     expected = ActionExecutorAuthorizationIdentity(
@@ -123,7 +123,7 @@ def test_telegram_executor_authorization_identity_uses_bot_id_without_persisting
         if identity == expected
     } == remote_mutations
     assert "telegram.persist_update" not in registry.action_executor_authorization_identities
-    assert "phase7-secret-token-material" not in repr(
+    assert "p7fixture" not in repr(
         registry.action_executor_authorization_identities
     )
     assert "telegram.updates" in registry.poller_definitions
@@ -134,7 +134,7 @@ def test_telegram_executor_authorization_identity_is_unknown_for_factory_backend
     telegram.register(
         registry,
         {
-            "bot_token": "123456789:unused-when-factory-is-configured",
+            "bot_token": "123456789:unused",
             "api_factory": "call_baxter.testing.fake_telegram:FakeTelegramApi",
         },
     )
@@ -147,7 +147,7 @@ def test_telegram_executor_authorization_identity_is_unknown_for_custom_api_auth
     telegram.register(
         registry,
         {
-            "bot_token": "123456789:valid-shape-but-custom-authority",
+            "bot_token": "123456789:custom",
             "api_base": "https://telegram-proxy.example.invalid",
         },
     )
