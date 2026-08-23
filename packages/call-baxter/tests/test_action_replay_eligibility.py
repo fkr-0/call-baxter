@@ -434,6 +434,54 @@ actions:
     )
 
 
+def test_duplicate_top_level_chain_for_same_rule_action_index_fails_closed(
+    tmp_path: Path,
+) -> None:
+    config, db_path = _runtime_files(tmp_path)
+    runtime = build_runtime(RuntimeFileConfig.load(config), db_path)
+    event_ref = runtime.run_ingress("telegram.update", _callback(61009)).emitted_refs[0]
+    original = next(
+        item
+        for item in runtime.list_actions()
+        if item["rule_id"] == "operator-independent-audit"
+    )
+    duplicate_ref = runtime.db.record_action(
+        original["kind"],
+        original["subject_ref"],
+        original["args"],
+        event_ref=event_ref,
+        rule_id="operator-independent-audit",
+        rule_action_index=original["rule_action_index"],
+        execution_provenance=original["execution_provenance"],
+    )
+    runtime.db.finish_action(
+        duplicate_ref,
+        original["status"],
+        original["result"],
+        original["error"],
+    )
+
+    result = PolicyReadService(
+        runtime.db,
+        runtime.state,
+        runtime.rules,
+    ).action_replay_eligibility(event_ref, limit=10)
+
+    duplicate_blocker = (
+        "selected_rule_action_chain_evidence_duplicate:operator-independent-audit:0"
+    )
+    assert result.all_selected_chains_eligible is False
+    assert duplicate_blocker in result.blockers
+    audit_chains = [
+        chain
+        for chain in result.chains
+        if chain.rule_id == "operator-independent-audit"
+    ]
+    assert len(audit_chains) == 2
+    assert all(chain.eligible is False for chain in audit_chains)
+    assert all("action_chain_evidence_mismatch" in chain.blockers for chain in audit_chains)
+
+
 def test_executor_registry_contract_drift_during_analysis_fails_closed(
     tmp_path: Path,
     monkeypatch,

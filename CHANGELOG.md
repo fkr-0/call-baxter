@@ -58,6 +58,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   pure/read-only eligibility. Replay analysis remains zero-write and no replay execution endpoint
   was added.
 
+### Fixed
+
+- Phase-8 adversarial verification now rejects duplicate top-level action chains that claim the
+  same configured `rule_action_index`; duplicated otherwise-valid `log.write` evidence can no
+  longer manufacture multiple eligible chains for one selected rule action. This remains an
+  analysis-only fail-closed check and does not add action replay execution.
+
 ## [0.7.4] - 2026-08-22
 
 ### Added

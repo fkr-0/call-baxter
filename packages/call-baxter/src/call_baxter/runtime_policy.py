@@ -220,12 +220,17 @@ class PolicyReadService:
                 chain_ref = str(action.get('action_chain_ref') or action['ref'])
                 grouped.setdefault(chain_ref, []).append(action)
 
+            duplicate_action_indexes = self._duplicate_action_chain_indexes(grouped)
             if len(action_rows) == total_for_rule:
                 analysis_blockers.extend(
                     self._missing_action_chain_blockers(
                         grouped,
                         rule=active_by_id.get(rule_id),
                     )
+                )
+                analysis_blockers.extend(
+                    f'selected_rule_action_chain_evidence_duplicate:{rule_id}:{index}'
+                    for index in sorted(duplicate_action_indexes)
                 )
 
             for chain_ref, action_group in grouped.items():
@@ -236,6 +241,7 @@ class PolicyReadService:
                     rule_id=rule_id,
                     rule=active_by_id.get(rule_id),
                     event=event,
+                    duplicate_rule_action_indexes=duplicate_action_indexes,
                 )
                 items = [
                     self._action_eligibility_item(
@@ -441,6 +447,7 @@ class PolicyReadService:
         rule_id: str,
         rule: RuleSpec | None,
         event: EventEnvelope,
+        duplicate_rule_action_indexes: set[int],
     ) -> list[str]:
         """Validate recorded chain topology against the unchanged active rule contract."""
         mismatch = ['action_chain_evidence_mismatch']
@@ -455,6 +462,7 @@ class PolicyReadService:
             not isinstance(action_index, int)
             or action_index < 0
             or action_index >= len(rule.actions)
+            or action_index in duplicate_rule_action_indexes
         ):
             return mismatch
 
@@ -525,6 +533,30 @@ class PolicyReadService:
             ):
                 return mismatch
         return []
+
+    @staticmethod
+    def _duplicate_action_chain_indexes(
+        grouped: dict[str, list[dict[str, Any]]],
+    ) -> set[int]:
+        """Return configured action indexes claimed by more than one valid-looking root."""
+        roots_by_index: dict[int, set[str]] = {}
+        for chain_ref, group in grouped.items():
+            roots = [
+                action
+                for action in group
+                if action.get('ref') == chain_ref
+                and action.get('action_chain_ref') == chain_ref
+                and isinstance(action.get('rule_action_index'), int)
+            ]
+            if len(roots) != 1:
+                continue
+            index = roots[0]['rule_action_index']
+            roots_by_index.setdefault(index, set()).add(chain_ref)
+        return {
+            index
+            for index, chain_refs in roots_by_index.items()
+            if len(chain_refs) > 1
+        }
 
     @staticmethod
     def _missing_action_chain_blockers(
