@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-import json
 import copy
+import json
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from call_baxter.cli.app import run_cli
@@ -328,6 +329,53 @@ def test_action_chain_kind_tamper_fails_closed_even_when_executor_contract_is_un
     root = chain.actions[0]
     assert root.recorded_executor_contract == root.active_executor_contract
     assert "executor_contract_changed" not in root.blockers
+
+
+@pytest.mark.parametrize(
+    ("sql", "replacement"),
+    [
+        ("UPDATE actions SET event_ref = ? WHERE ref = ?", None),
+        (
+            "UPDATE actions SET rule_id = ? WHERE ref = ?",
+            "operator-independent-audit",
+        ),
+        ("UPDATE actions SET action_chain_ref = ? WHERE ref = ?", "self"),
+    ],
+)
+def test_rule_event_and_action_chain_tamper_fail_closed(
+    tmp_path: Path,
+    sql: str,
+    replacement: str | None,
+) -> None:
+    config, db_path = _runtime_files(tmp_path)
+    runtime = build_runtime(RuntimeFileConfig.load(config), db_path)
+    event_ref = runtime.run_ingress("telegram.update", _callback(61008)).emitted_refs[0]
+    actions = runtime.list_actions()
+    root = next(
+        item for item in actions if item["kind"] == "telegram.request_confirmation"
+    )
+    follow_up = next(
+        item
+        for item in actions
+        if item["kind"] == "log.write" and item["rule_id"] == "operator-confirm"
+    )
+    value = follow_up["ref"] if replacement == "self" else replacement
+    runtime.db.execute(
+        sql,
+        (value, follow_up["ref"]),
+    )
+
+    result = PolicyReadService(
+        runtime.db,
+        runtime.state,
+        runtime.rules,
+    ).action_replay_eligibility(event_ref, limit=10)
+    root_chain = next(
+        chain for chain in result.chains if chain.action_chain_ref == root["ref"]
+    )
+
+    assert root_chain.eligible is False
+    assert "action_chain_evidence_mismatch" in root_chain.blockers
 
 
 def test_action_args_tamper_and_fully_missing_sibling_chain_fail_closed(

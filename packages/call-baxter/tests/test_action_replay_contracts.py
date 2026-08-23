@@ -126,6 +126,7 @@ def test_telegram_executor_authorization_identity_uses_bot_id_without_persisting
     assert "phase7-secret-token-material" not in repr(
         registry.action_executor_authorization_identities
     )
+    assert "telegram.updates" in registry.poller_definitions
 
 
 def test_telegram_executor_authorization_identity_is_unknown_for_factory_backends() -> None:
@@ -135,6 +136,19 @@ def test_telegram_executor_authorization_identity_is_unknown_for_factory_backend
         {
             "bot_token": "123456789:unused-when-factory-is-configured",
             "api_factory": "call_baxter.testing.fake_telegram:FakeTelegramApi",
+        },
+    )
+
+    assert registry.action_executor_authorization_identities == {}
+
+
+def test_telegram_executor_authorization_identity_is_unknown_for_custom_api_authority() -> None:
+    registry = Registry()
+    telegram.register(
+        registry,
+        {
+            "bot_token": "123456789:valid-shape-but-custom-authority",
+            "api_base": "https://telegram-proxy.example.invalid",
         },
     )
 
