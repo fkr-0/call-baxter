@@ -344,7 +344,8 @@ class Database:
 
         The digest is deliberately corruption/drift evidence, not an authenticity proof: a
         database writer that can rewrite history can also recompute an unkeyed SHA-256 value.
-        Legacy actions retain NULL so schema migration never invents historical integrity.
+        Migrated attributed actions keep a NULL digest behind an explicit legacy-unbound marker,
+        so schema migration classifies missing integrity evidence without inventing it.
         """
         with self.connect() as conn:
             conn.execute(
