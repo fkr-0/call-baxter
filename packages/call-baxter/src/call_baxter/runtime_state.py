@@ -26,6 +26,7 @@ class RuntimeState:
     registry: Registry
     rule_specs: list[RuleSpec]
     _lock: RLock = field(default_factory=RLock, init=False, repr=False)
+    _revision: int = field(default=0, init=False, repr=False)
 
     def prepare_reload(self) -> PreparedRuntimeState:
         """Load and validate replacement runtime state without publishing it."""
@@ -59,6 +60,7 @@ class RuntimeState:
             self.config = prepared.config
             self.registry = prepared.registry
             self.rule_specs = prepared.rule_specs
+            self._revision += 1
 
     def reload(self) -> dict[str, Any]:
         prepared = self.prepare_reload()
@@ -66,8 +68,18 @@ class RuntimeState:
         return prepared.result
 
     def snapshot(self) -> tuple[Registry, list[RuleSpec]]:
+        registry, rules, _ = self.snapshot_with_revision()
+        return registry, rules
+
+    def snapshot_with_revision(self) -> tuple[Registry, list[RuleSpec], int]:
+        """Return one atomic runtime snapshot plus its process-local reload revision.
+
+        The revision advances for every committed reload, including semantically
+        equivalent replacements. It is intentionally process-local: it detects
+        reloads during one analysis but is not durable evidence across restarts.
+        """
         with self._lock:
-            return self.registry, list(self.rule_specs)
+            return self.registry, list(self.rule_specs), self._revision
 
     def list_rules(self) -> list[dict[str, Any]]:
         _, rules = self.snapshot()

@@ -85,6 +85,33 @@ def test_reload_failure_preserves_existing_registry_and_rules(tmp_path: Path, mo
     assert runtime.publish_event(_event()).event_ref.startswith('evt:')
 
 
+def test_runtime_state_revision_advances_only_for_committed_reload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = build_runtime(RuntimeFileConfig.load(_write_config(tmp_path)), tmp_path / 'state.db')
+    registry_before, rules_before, revision_before = runtime.state.snapshot_with_revision()
+
+    prepared = runtime.state.prepare_reload()
+    _, _, revision_while_prepared = runtime.state.snapshot_with_revision()
+    assert revision_while_prepared == revision_before
+
+    runtime.state.commit_reload(prepared)
+    registry_after, rules_after, revision_after = runtime.state.snapshot_with_revision()
+    assert registry_after is not registry_before
+    assert [rule.model_dump() for rule in rules_after] == [
+        rule.model_dump() for rule in rules_before
+    ]
+    assert revision_after == revision_before + 1
+
+    def fail_plugin_load(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError('plugin load failed')
+
+    monkeypatch.setattr('call_baxter.runtime_state.load_plugins', fail_plugin_load)
+    with pytest.raises(RuntimeError, match='plugin load failed'):
+        runtime.reload()
+    assert runtime.state.snapshot_with_revision()[2] == revision_after
+
+
 def test_publish_during_blocked_reload_never_observes_empty_registry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
