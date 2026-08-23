@@ -95,6 +95,7 @@ actions:
     retained = runtime.db.list_actions(event_ref=event_ref)
     assert [item['ref'] for item in retained] == [follow_ref]
     assert retained[0]['action_chain_ref'] is None
+    assert runtime.db.action_evidence_fingerprint_status(follow_ref) == 'mismatch'
     result = PolicyReadService(
         runtime.db,
         runtime.state,

@@ -55,7 +55,7 @@ def test_init_schema_upgrades_v2_database_with_schedule_claims(tmp_path):
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 7
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 8
     table = db.query_one(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='schedule_claims'"
     )
@@ -69,7 +69,7 @@ def test_init_schema_upgrades_v3_database_with_rule_policy_tables(tmp_path):
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 7
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 8
     tables = {
         str(row["name"])
         for row in db.query_all(
@@ -126,7 +126,7 @@ def test_init_schema_upgrades_v4_provenance_columns_without_inventing_history(tm
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 7
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 8
     event_columns = {str(row["name"]) for row in db.query_all("PRAGMA table_info(events)")}
     action_columns = {str(row["name"]) for row in db.query_all("PRAGMA table_info(actions)")}
     assert "rule_set_fingerprint" in event_columns
@@ -205,7 +205,7 @@ def test_init_schema_upgrades_v5_policy_provenance_without_inventing_replay_evid
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 7
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 8
     event = db.get_event("evt:v5")
     assert event is not None
     assert event["rule_set_fingerprint"] == "sha256:legacy-phase4"
@@ -218,6 +218,137 @@ def test_init_schema_upgrades_v5_policy_provenance_without_inventing_replay_evid
     assert action["execution_provenance"] is None
     outcome = db.list_rule_policy_outcomes()[0]
     assert outcome["decision_input"] is None
+
+
+def test_finished_attributed_action_gets_versioned_evidence_fingerprint_and_detects_result_corruption(tmp_path):
+    db = Database(tmp_path / "s.db")
+    db.init_schema()
+    event_ref = db.record_event(
+        "system",
+        "system.heartbeat",
+        None,
+        "2026-08-23T00:00:00+00:00",
+        {"message": "tick"},
+        None,
+        "trace:phase8",
+        rule_set_fingerprint="sha256:phase8-fixture",
+        policy_evaluator_version="policy-evaluator/1",
+        received_at="2026-08-23T00:00:00+00:00",
+    )
+    db.record_rule_policy_outcome(
+        event_ref=event_ref,
+        rule_id="audit",
+        outcome="selected",
+        details={"priority": 0},
+        decision_input={"evaluator_version": "policy-evaluator/1", "rate_limit": None},
+    )
+    action_ref = db.record_action(
+        "log.write",
+        None,
+        {"message": "tick"},
+        event_ref=event_ref,
+        rule_id="audit",
+        rule_action_index=0,
+        execution_provenance={"version": "action-execution-provenance/1"},
+    )
+    db.finish_action(
+        action_ref,
+        "ok",
+        {"ok": True, "code": "logged", "message": "tick", "outputs": {"logged": True}},
+    )
+
+    row = db.query_one(
+        """
+        SELECT action_evidence_fingerprint_version, action_evidence_fingerprint
+        FROM actions WHERE ref = ?
+        """,
+        (action_ref,),
+    )
+    assert row is not None
+    assert row["action_evidence_fingerprint_version"] == "action-evidence-fingerprint/1"
+    assert str(row["action_evidence_fingerprint"]).startswith(
+        "action-evidence-fingerprint/1:sha256:"
+    )
+    assert db.action_evidence_fingerprint_status(action_ref) == "valid"
+
+    db.execute(
+        "UPDATE actions SET result_json = ? WHERE ref = ?",
+        ('{"ok":true,"code":"forged","message":"changed","outputs":{"logged":false}}', action_ref),
+    )
+    assert db.action_evidence_fingerprint_status(action_ref) == "mismatch"
+    db.execute(
+        "UPDATE actions SET action_evidence_fingerprint = NULL WHERE ref = ?",
+        (action_ref,),
+    )
+    assert db.action_evidence_fingerprint_status(action_ref) == "mismatch"
+
+
+def test_init_schema_upgrades_v7_action_evidence_fingerprint_without_inventing_history(tmp_path):
+    db = Database(tmp_path / "s.db")
+    with db.connect() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE events (
+              id INTEGER PRIMARY KEY, ref TEXT NOT NULL UNIQUE, source TEXT NOT NULL,
+              kind TEXT NOT NULL, subject_ref TEXT, occurred_at TEXT NOT NULL,
+              attrs_json TEXT NOT NULL, raw_ref TEXT, trace_id TEXT,
+              cancel_propagation INTEGER NOT NULL DEFAULT 0, received_at TEXT NOT NULL,
+              rule_set_fingerprint TEXT, policy_evaluator_version TEXT
+            );
+            CREATE TABLE actions (
+              id INTEGER PRIMARY KEY, ref TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
+              subject_ref TEXT, args_json TEXT NOT NULL, status TEXT NOT NULL,
+              result_json TEXT, error TEXT, created_at TEXT NOT NULL, finished_at TEXT,
+              event_ref TEXT, rule_id TEXT, action_chain_ref TEXT, rule_action_index INTEGER,
+              execution_provenance_json TEXT
+            );
+            INSERT INTO events (
+              ref, source, kind, occurred_at, attrs_json, received_at,
+              rule_set_fingerprint, policy_evaluator_version
+            ) VALUES (
+              'evt:v7', 'system', 'system.heartbeat', '2026-08-23T00:00:00+00:00',
+              '{"message":"tick"}', '2026-08-23T00:00:00+00:00',
+              'sha256:v7', 'policy-evaluator/1'
+            );
+            INSERT INTO actions (
+              ref, kind, args_json, status, result_json, created_at, finished_at,
+              event_ref, rule_id, action_chain_ref, rule_action_index,
+              execution_provenance_json
+            ) VALUES (
+              'act:v7', 'log.write', '{"message":"tick"}', 'ok',
+              '{"ok":true,"code":"logged","message":"tick","outputs":{"logged":true}}',
+              '2026-08-23T00:00:01+00:00', '2026-08-23T00:00:01+00:00',
+              'evt:v7', 'audit', 'act:v7', 0, '{"version":"action-execution-provenance/1"}'
+            );
+            PRAGMA user_version = 7;
+            """
+        )
+
+    db.init_schema()
+
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 8
+    columns = {str(row["name"]) for row in db.query_all("PRAGMA table_info(actions)")}
+    assert "action_evidence_fingerprint_version" in columns
+    assert "action_evidence_fingerprint" in columns
+    row = db.query_one(
+        """
+        SELECT action_evidence_fingerprint_version, action_evidence_fingerprint
+        FROM actions WHERE ref = ?
+        """,
+        ("act:v7",),
+    )
+    assert row is not None
+    assert row["action_evidence_fingerprint_version"] == (
+        "action-evidence-fingerprint/legacy-unbound/1"
+    )
+    assert row["action_evidence_fingerprint"] is None
+    assert db.action_evidence_fingerprint_status("act:v7") == "legacy_unavailable"
+
+    db.execute(
+        "UPDATE actions SET action_evidence_fingerprint_version = NULL WHERE ref = ?",
+        ("act:v7",),
+    )
+    assert db.action_evidence_fingerprint_status("act:v7") == "mismatch"
 
 
 def test_init_schema_upgrades_v6_action_execution_provenance_without_inventing_history(tmp_path):
@@ -251,7 +382,7 @@ def test_init_schema_upgrades_v6_action_execution_provenance_without_inventing_h
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 7
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 8
     columns = {str(row["name"]) for row in db.query_all("PRAGMA table_info(actions)")}
     assert "execution_provenance_json" in columns
     action = db.list_actions()[0]

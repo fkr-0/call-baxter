@@ -64,6 +64,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   same configured `rule_action_index`; duplicated otherwise-valid `log.write` evidence can no
   longer manufacture multiple eligible chains for one selected rule action. This remains an
   analysis-only fail-closed check and does not add action replay execution.
+- Added schema-v8 action-evidence fingerprints for newly finished attributed actions. The
+  versioned unkeyed SHA-256 digest canonically covers the persisted event envelope and replay
+  provenance, the exact selected policy decision/input, and the action ref/lineage/kind, rendered
+  subject/args, execution provenance, status, complete result, and error. Replay eligibility now
+  fails closed when a recorded fingerprint no longer matches, including terminal result-output
+  corruption and retention-induced lineage drift. Migrated schema-v7 attributed rows receive an
+  explicit legacy-unbound version marker while their digest remains NULL, so migration classifies
+  the missing integrity evidence without inventing it or changing Phase-7 read-only eligibility.
+  This fingerprint detects accidental/corrupt drift only: a database writer capable of rewriting
+  history can recompute an unkeyed digest, so it is not cryptographic tamper resistance or an
+  execution authorization. No action replay execution endpoint was added.
+- Replay eligibility now also snapshots a process-local monotonic RuntimeState revision before
+  analysis and revalidates it after historical replay and after action-evidence inspection. Any
+  committed reload during the analysis therefore fails closed even when rule fingerprints,
+  executor contracts, and authorization identities are unchanged but an executor closure, plugin
+  configuration, or backend authority was replaced. The revision is deliberately non-durable and
+  proves nothing across process restart or after the eligibility response; any future execution
+  design would still require fresh action/database/runtime/authorization/idempotency proof at the
+  actual execution boundary. No replay execution endpoint was added.
 
 ## [0.7.4] - 2026-08-22
 

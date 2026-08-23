@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS actions (
   action_chain_ref TEXT,
   rule_action_index INTEGER,
   execution_provenance_json TEXT,
+  action_evidence_fingerprint_version TEXT,
+  action_evidence_fingerprint TEXT,
   FOREIGN KEY (event_ref) REFERENCES events(ref) ON DELETE SET NULL,
   FOREIGN KEY (action_chain_ref) REFERENCES actions(ref) ON DELETE SET NULL
 );

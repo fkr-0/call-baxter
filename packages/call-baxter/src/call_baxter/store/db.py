@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import time
@@ -16,6 +17,8 @@ from ..refs import make_action_ref, make_event_ref
 
 _SCHEMA_INIT_LOCK = Lock()
 RateLimitSnapshot = dict[tuple[str, str], tuple[str, int]]
+ACTION_EVIDENCE_FINGERPRINT_VERSION = 'action-evidence-fingerprint/1'
+ACTION_EVIDENCE_LEGACY_UNBOUND_VERSION = 'action-evidence-fingerprint/legacy-unbound/1'
 
 
 @dataclass(frozen=True)
@@ -40,7 +43,7 @@ def _enable_wal(conn: sqlite3.Connection) -> None:
 
 
 class Database:
-    CURRENT_SCHEMA_VERSION = 7
+    CURRENT_SCHEMA_VERSION = 8
 
     def __init__(self, database_url: str | Path):
         self.path = Path(database_url).expanduser().resolve()
@@ -117,11 +120,36 @@ class Database:
                 )
                 self._ensure_column(
                     conn,
+                    table='actions',
+                    column='action_evidence_fingerprint_version',
+                    declaration='TEXT',
+                )
+                self._ensure_column(
+                    conn,
+                    table='actions',
+                    column='action_evidence_fingerprint',
+                    declaration='TEXT',
+                )
+                self._ensure_column(
+                    conn,
                     table='rule_policy_outcomes',
                     column='decision_input_json',
                     declaration='TEXT',
                 )
                 conn.executescript(schema)
+                if existing_version < 8:
+                    # Existing schema-v7 attributed rows did not have a result-integrity
+                    # fingerprint. Mark that limitation explicitly without synthesizing one.
+                    conn.execute(
+                        '''
+                        UPDATE actions
+                        SET action_evidence_fingerprint_version = ?
+                        WHERE execution_provenance_json IS NOT NULL
+                          AND action_evidence_fingerprint_version IS NULL
+                          AND action_evidence_fingerprint IS NULL
+                        ''',
+                        (ACTION_EVIDENCE_LEGACY_UNBOUND_VERSION,),
+                    )
                 conn.execute(f'PRAGMA user_version = {self.CURRENT_SCHEMA_VERSION}')
 
     @staticmethod
@@ -265,8 +293,9 @@ class Database:
                 '''
                 INSERT INTO actions (
                   ref, kind, subject_ref, args_json, status, created_at, event_ref,
-                  rule_id, action_chain_ref, rule_action_index, execution_provenance_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  rule_id, action_chain_ref, rule_action_index, execution_provenance_json,
+                  action_evidence_fingerprint_version
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ''',
                 (
                     pending_ref,
@@ -281,6 +310,11 @@ class Database:
                     rule_action_index,
                     (
                         json.dumps(execution_provenance)
+                        if execution_provenance is not None
+                        else None
+                    ),
+                    (
+                        ACTION_EVIDENCE_FINGERPRINT_VERSION
                         if execution_provenance is not None
                         else None
                     ),
@@ -299,11 +333,168 @@ class Database:
             )
         return ref
 
-    def finish_action(self, ref: str, status: str, result: dict[str, Any] | None = None, error: str | None = None) -> None:
-        self.execute(
-            'UPDATE actions SET status = ?, result_json = ?, error = ?, finished_at = ? WHERE ref = ?',
-            (status, json.dumps(result) if result is not None else None, error, self.now(), ref),
-        )
+    def finish_action(
+        self,
+        ref: str,
+        status: str,
+        result: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Persist the final result and bind new attributed evidence to an unkeyed digest.
+
+        The digest is deliberately corruption/drift evidence, not an authenticity proof: a
+        database writer that can rewrite history can also recompute an unkeyed SHA-256 value.
+        Legacy actions retain NULL so schema migration never invents historical integrity.
+        """
+        with self.connect() as conn:
+            conn.execute(
+                '''
+                UPDATE actions
+                SET status = ?, result_json = ?, error = ?, finished_at = ?
+                WHERE ref = ?
+                ''',
+                (
+                    status,
+                    json.dumps(result) if result is not None else None,
+                    error,
+                    self.now(),
+                    ref,
+                ),
+            )
+            row = conn.execute('SELECT * FROM actions WHERE ref = ?', (ref,)).fetchone()
+            if row is None:
+                return
+            fingerprint = self._action_evidence_fingerprint(conn, row)
+            conn.execute(
+                'UPDATE actions SET action_evidence_fingerprint = ? WHERE ref = ?',
+                (fingerprint, ref),
+            )
+
+    def action_evidence_fingerprint_status(self, ref: str) -> str:
+        """Return ``valid``, ``mismatch``, or ``legacy_unavailable`` for one action.
+
+        Validation uses a single SQLite read snapshot. Migrated attributed rows carry an explicit
+        legacy-unbound marker with a NULL digest so Phase-7 eligibility semantics are preserved
+        without inventing integrity. Unattributed rows may have both fields NULL; a provenance-
+        bearing row with no marker, a current marker with no digest, or any unsupported/malformed/
+        stale pair compares as ``mismatch``.
+        """
+        with self.connect() as conn:
+            conn.execute('BEGIN')
+            row = conn.execute('SELECT * FROM actions WHERE ref = ?', (ref,)).fetchone()
+            if row is None:
+                return 'mismatch'
+            version = row['action_evidence_fingerprint_version']
+            fingerprint = row['action_evidence_fingerprint']
+            if version == ACTION_EVIDENCE_LEGACY_UNBOUND_VERSION and fingerprint is None:
+                return 'legacy_unavailable'
+            if version is None and fingerprint is None:
+                return (
+                    'legacy_unavailable'
+                    if row['execution_provenance_json'] is None
+                    else 'mismatch'
+                )
+            if (
+                version != ACTION_EVIDENCE_FINGERPRINT_VERSION
+                or fingerprint is None
+            ):
+                return 'mismatch'
+            expected = self._action_evidence_fingerprint(conn, row)
+            if expected is None or str(fingerprint) != expected:
+                return 'mismatch'
+            return 'valid'
+
+    @staticmethod
+    def _action_evidence_fingerprint(
+        conn: sqlite3.Connection,
+        action_row: sqlite3.Row,
+    ) -> str | None:
+        """Fingerprint the semantic persisted evidence available when an action completes.
+
+        Covered fields are the full persisted event envelope/provenance, the exact selected-rule
+        outcome and decision input authorizing this action, and the action's ref/lineage/kind,
+        rendered subject/args, execution provenance, status, complete result, and error. Physical
+        row ids and audit timestamps other than the event's replay-significant ``received_at`` are
+        excluded. JSON is decoded and re-encoded as UTF-8 with sorted keys and compact separators.
+        """
+        event_ref = action_row['event_ref']
+        rule_id = action_row['rule_id']
+        provenance_json = action_row['execution_provenance_json']
+        if event_ref is None or rule_id is None or provenance_json is None:
+            return None
+        event_row = conn.execute(
+            'SELECT * FROM events WHERE ref = ?',
+            (event_ref,),
+        ).fetchone()
+        if event_row is None:
+            return None
+        outcome_rows = conn.execute(
+            '''
+            SELECT * FROM rule_policy_outcomes
+            WHERE event_ref = ? AND rule_id = ? AND outcome = 'selected'
+            ORDER BY id ASC
+            ''',
+            (event_ref, rule_id),
+        ).fetchall()
+        if len(outcome_rows) != 1:
+            return None
+        outcome_row = outcome_rows[0]
+        try:
+            payload = {
+                'version': ACTION_EVIDENCE_FINGERPRINT_VERSION,
+                'event': {
+                    'ref': event_row['ref'],
+                    'source': event_row['source'],
+                    'kind': event_row['kind'],
+                    'subject_ref': event_row['subject_ref'],
+                    'occurred_at': event_row['occurred_at'],
+                    'attrs': json.loads(event_row['attrs_json']),
+                    'raw_ref': event_row['raw_ref'],
+                    'trace_id': event_row['trace_id'],
+                    'cancel_propagation': bool(event_row['cancel_propagation']),
+                    'received_at': event_row['received_at'],
+                    'rule_set_fingerprint': event_row['rule_set_fingerprint'],
+                    'policy_evaluator_version': event_row['policy_evaluator_version'],
+                },
+                'policy_outcome': {
+                    'rule_id': outcome_row['rule_id'],
+                    'outcome': outcome_row['outcome'],
+                    'details': json.loads(outcome_row['details_json']),
+                    'decision_input': (
+                        json.loads(outcome_row['decision_input_json'])
+                        if outcome_row['decision_input_json'] is not None
+                        else None
+                    ),
+                },
+                'action': {
+                    'ref': action_row['ref'],
+                    'kind': action_row['kind'],
+                    'subject_ref': action_row['subject_ref'],
+                    'args': json.loads(action_row['args_json']),
+                    'status': action_row['status'],
+                    'result': (
+                        json.loads(action_row['result_json'])
+                        if action_row['result_json'] is not None
+                        else None
+                    ),
+                    'error': action_row['error'],
+                    'event_ref': event_ref,
+                    'rule_id': rule_id,
+                    'action_chain_ref': action_row['action_chain_ref'],
+                    'rule_action_index': action_row['rule_action_index'],
+                    'execution_provenance': json.loads(provenance_json),
+                },
+            }
+            canonical = json.dumps(
+                payload,
+                sort_keys=True,
+                separators=(',', ':'),
+                ensure_ascii=False,
+            ).encode('utf-8')
+        except (json.JSONDecodeError, TypeError, ValueError):
+            return None
+        digest = hashlib.sha256(canonical).hexdigest()
+        return f'{ACTION_EVIDENCE_FINGERPRINT_VERSION}:sha256:{digest}'
 
     def list_actions(
         self,

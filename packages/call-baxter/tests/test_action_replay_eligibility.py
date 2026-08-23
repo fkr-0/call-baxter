@@ -434,6 +434,85 @@ actions:
     )
 
 
+def test_terminal_result_corruption_is_detected_by_recorded_evidence_fingerprint(
+    tmp_path: Path,
+) -> None:
+    config, db_path = _runtime_files(tmp_path)
+    runtime = build_runtime(RuntimeFileConfig.load(config), db_path)
+    event_ref = runtime.run_ingress("telegram.update", _callback(61010)).emitted_refs[0]
+    audit = next(
+        item
+        for item in runtime.list_actions()
+        if item["rule_id"] == "operator-independent-audit"
+    )
+    service = PolicyReadService(runtime.db, runtime.state, runtime.rules)
+
+    before = service.action_replay_eligibility(event_ref, limit=10)
+    before_chain = next(
+        chain for chain in before.chains if chain.action_chain_ref == audit["ref"]
+    )
+    assert before_chain.eligible is True
+    assert runtime.db.action_evidence_fingerprint_status(audit["ref"]) == "valid"
+
+    runtime.db.execute(
+        "UPDATE actions SET result_json = ? WHERE ref = ?",
+        (
+            json.dumps(
+                {
+                    "ok": True,
+                    "code": "forged",
+                    "message": "changed-after-execution",
+                    "outputs": {"logged": False},
+                }
+            ),
+            audit["ref"],
+        ),
+    )
+
+    assert runtime.db.action_evidence_fingerprint_status(audit["ref"]) == "mismatch"
+    after = service.action_replay_eligibility(event_ref, limit=10)
+    after_chain = next(
+        chain for chain in after.chains if chain.action_chain_ref == audit["ref"]
+    )
+    assert after_chain.eligible is False
+    assert "action_evidence_fingerprint_mismatch" in after_chain.blockers
+
+
+def test_action_deleted_between_listing_and_fingerprint_check_fails_closed(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    config, db_path = _runtime_files(tmp_path)
+    runtime = build_runtime(RuntimeFileConfig.load(config), db_path)
+    event_ref = runtime.run_ingress("telegram.update", _callback(61011)).emitted_refs[0]
+    audit = next(
+        item
+        for item in runtime.list_actions()
+        if item["rule_id"] == "operator-independent-audit"
+    )
+    service = PolicyReadService(runtime.db, runtime.state, runtime.rules)
+    original_status = runtime.db.action_evidence_fingerprint_status
+    deleted = False
+
+    def delete_then_check(ref: str) -> str:
+        nonlocal deleted
+        if ref == audit["ref"] and not deleted:
+            runtime.db.execute("DELETE FROM actions WHERE ref = ?", (ref,))
+            deleted = True
+        return original_status(ref)
+
+    monkeypatch.setattr(runtime.db, "action_evidence_fingerprint_status", delete_then_check)
+    result = service.action_replay_eligibility(event_ref, limit=10)
+    stale_chain = next(
+        chain for chain in result.chains if chain.action_chain_ref == audit["ref"]
+    )
+
+    assert deleted is True
+    assert stale_chain.eligible is False
+    assert "action_evidence_fingerprint_mismatch" in stale_chain.blockers
+    assert result.all_selected_chains_eligible is False
+
+
 def test_duplicate_top_level_chain_for_same_rule_action_index_fails_closed(
     tmp_path: Path,
 ) -> None:
@@ -512,6 +591,45 @@ def test_executor_registry_contract_drift_during_analysis_fails_closed(
 
     assert result.all_selected_chains_eligible is False
     assert "active_executor_registry_changed_during_eligibility_analysis" in result.blockers
+    assert "active_runtime_revision_changed_during_eligibility_analysis" in result.blockers
+
+
+def test_same_contract_reload_with_different_executor_closure_fails_revision_check(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    config, db_path = _runtime_files(tmp_path)
+    runtime = build_runtime(RuntimeFileConfig.load(config), db_path)
+    event_ref = runtime.run_ingress("telegram.update", _callback(61012)).emitted_refs[0]
+    service = PolicyReadService(runtime.db, runtime.state, runtime.rules)
+    original_replay = service.replay_event
+
+    def replay_then_equivalent_reload(ref: str):
+        replay = original_replay(ref)
+        registry, rules = runtime.state.snapshot()
+        replacement: Registry = copy.copy(registry)
+        replacement.action_executors = dict(registry.action_executors)
+        original_executor = registry.action_executors["log.write"]
+
+        def replacement_executor(action):
+            return original_executor(action)
+
+        replacement.action_executors["log.write"] = replacement_executor
+        prepared = PreparedRuntimeState(
+            config=runtime.state.config,
+            registry=replacement,
+            rule_specs=rules,
+            result={},
+        )
+        runtime.state.commit_reload(prepared)
+        return replay
+
+    monkeypatch.setattr(service, "replay_event", replay_then_equivalent_reload)
+    result = service.action_replay_eligibility(event_ref, limit=10)
+
+    assert result.all_selected_chains_eligible is False
+    assert "active_runtime_revision_changed_during_eligibility_analysis" in result.blockers
+    assert "active_executor_registry_changed_during_eligibility_analysis" not in result.blockers
 
 
 def test_telegram_bot_authorization_identity_is_recorded_validated_and_secret_free(

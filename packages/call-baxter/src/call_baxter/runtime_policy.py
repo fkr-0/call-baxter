@@ -151,7 +151,7 @@ class PolicyReadService:
         if not 1 <= limit <= 500:
             raise ValueError('action replay eligibility limit must be between 1 and 500')
 
-        registry_before, rules_before = self.state.snapshot()
+        registry_before, rules_before, revision_before = self.state.snapshot_with_revision()
         contracts_before = dict(registry_before.action_execution_contracts)
         identities_before = dict(
             registry_before.action_executor_authorization_identities
@@ -162,7 +162,7 @@ class PolicyReadService:
             raise KeyError(f'unknown event: {event_ref}')
         event = self._stored_event(stored)
 
-        registry, active_rules = self.state.snapshot()
+        registry, active_rules, revision_after_replay = self.state.snapshot_with_revision()
         contracts = dict(registry.action_execution_contracts)
         identities = dict(registry.action_executor_authorization_identities)
         analysis_blockers: list[str] = []
@@ -178,6 +178,11 @@ class PolicyReadService:
         if contracts_before != contracts or identities_before != identities:
             analysis_blockers.append(
                 'active_executor_registry_changed_during_eligibility_analysis'
+            )
+            policy_eligible = False
+        if revision_before != revision_after_replay:
+            analysis_blockers.append(
+                'active_runtime_revision_changed_during_eligibility_analysis'
             )
             policy_eligible = False
 
@@ -243,6 +248,12 @@ class PolicyReadService:
                     event=event,
                     duplicate_rule_action_indexes=duplicate_action_indexes,
                 )
+                if any(
+                    self.db.action_evidence_fingerprint_status(str(action['ref']))
+                    == 'mismatch'
+                    for action in action_group
+                ):
+                    chain_evidence_blockers.append('action_evidence_fingerprint_mismatch')
                 items = [
                     self._action_eligibility_item(
                         action,
@@ -273,6 +284,13 @@ class PolicyReadService:
 
         if truncated:
             analysis_blockers.append('bounded_action_evidence_incomplete')
+
+        _, _, revision_after_analysis = self.state.snapshot_with_revision()
+        if revision_before != revision_after_analysis:
+            analysis_blockers.append(
+                'active_runtime_revision_changed_during_eligibility_analysis'
+            )
+            policy_eligible = False
 
         eligible_count = sum(1 for chain in chains if chain.eligible)
         all_eligible = (
