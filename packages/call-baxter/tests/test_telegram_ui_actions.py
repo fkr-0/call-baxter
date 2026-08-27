@@ -345,6 +345,42 @@ def test_unstructured_callback_remains_backward_compatible() -> None:
     assert telegram._enrich_structured_callback(event) == event
 
 
+def test_send_message_inline_keyboard_runs_through_runtime_contract(tmp_path) -> None:
+    registry = Registry()
+    telegram.register(registry, {"api_factory": "call_baxter.testing.fake_telegram:FakeTelegramApi"})
+    db = Database(tmp_path / "state.db")
+    db.init_schema()
+    runner = ActionRunner(db=db, runtime_context=object())
+    event = EventEnvelope(
+        source="agent",
+        kind="telegram.message.new",
+        subject_ref="tg-message:send-1",
+        occurred_at=datetime(2026, 8, 22, tzinfo=timezone.utc),
+        attrs={"chat_id": 321},
+    )
+    reply_markup = (
+        '{"inline_keyboard":[[{"text":"Status","callback_data":"status"}]]}'
+    )
+    action = ActionInvocation(
+        kind="telegram.send_message",
+        args={
+            "chat_id": "{{ event.attrs.chat_id }}",
+            "text": "Choose",
+            "reply_markup": reply_markup,
+        },
+    )
+
+    refs, ok = runner.run_chain(action, event, registry)
+
+    assert ok is True
+    assert len(refs) == 1
+    stored = db.list_actions(kind="telegram.send_message")
+    assert stored[0]["args"]["chat_id"] == 321
+    assert stored[0]["args"]["reply_markup"] == reply_markup
+    assert stored[0]["status"] == "ok"
+    assert stored[0]["result"]["outputs"]["payload"]["reply_markup"] == reply_markup
+
+
 def test_structured_action_runs_through_template_and_runtime_contract(tmp_path) -> None:
     registry = Registry()
     telegram.register(registry, {"api_factory": "call_baxter.testing.fake_telegram:FakeTelegramApi"})
