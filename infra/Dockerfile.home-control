@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1.7
+
+ARG CALL_BAXTER_BASE_IMAGE
+FROM ${CALL_BAXTER_BASE_IMAGE}
+
+ARG TELEGRAM_APP_KIT_VERSION
+ARG TELEGRAM_APP_KIT_SHA256
+
+LABEL dev.fkr.call-baxter.capability.telegram-miniapp-runtime="1" \
+      dev.fkr.call-baxter.telegram-app-kit.version="${TELEGRAM_APP_KIT_VERSION}" \
+      dev.fkr.call-baxter.telegram-app-kit.sha256="${TELEGRAM_APP_KIT_SHA256}"
+
+USER root
+
+# The Home Control image is deliberately derived from the ordinary Call Baxter
+# runtime.  telegram-app-kit remains a separate, domain-neutral package and is
+# supplied as one reviewed wheel build context by build-home-control-image.sh.
+COPY --from=telegram_app_kit_dist / /opt/baxter/telegram-app-kit-dist/
+RUN set -eu; \
+    wheel="$(find /opt/baxter/telegram-app-kit-dist -maxdepth 1 -type f -name 'telegram_app_kit-*.whl' -print)"; \
+    test -n "$wheel"; \
+    test "$(printf '%s\n' "$wheel" | wc -l)" -eq 1; \
+    printf '%s  %s\n' "$TELEGRAM_APP_KIT_SHA256" "$wheel" | sha256sum -c -; \
+    pip install --no-cache-dir "$wheel"; \
+    python -c "import importlib.metadata as m; import telegram_app; from telegram_app import render_miniapp, verify_signed_init_data; assert m.version('telegram-app-kit') == '$TELEGRAM_APP_KIT_VERSION'"; \
+    rm -rf /opt/baxter/telegram-app-kit-dist
+
+USER call-baxter

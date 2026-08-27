@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   auditable approve/reject confirmations, and compact progress trackers that can be
   updated in place; structured callback metadata is normalized for rule matching and
   replay without requiring YAML rules to hand-build inline-keyboard JSON.
+- Added a derived Home Control container build that installs exactly one reviewed
+  `telegram-app-kit` wheel, verifies its SHA-256 before installation, and records the
+  package version, digest, and Mini App runtime capability as image labels for
+  deployment-side provenance checks.
 - Added deterministic rule priority with lexical rule-id tie-breaking, mutually exclusive
   conflict groups, durable event-attribute keyed fixed-window rate limits, reusable strict
   rule variables with exact-type substitutions, and durable policy-outcome audit records.

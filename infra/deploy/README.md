@@ -86,10 +86,15 @@ Docker Routes consumes a local image named `call-baxter:home-control`. Build it
 from this checkout before applying the Home Control VPS role:
 
 ```bash
-./scripts/build-home-control-image.sh
+TELEGRAM_APP_KIT_SOURCE=/home/user/code/telegram-app-kit \
+  ./scripts/build-home-control-image.sh
 ```
 
 The image carries the capability label
-`dev.fkr.call-baxter.capability.telegram-edit-message=1`. Docker Routes checks
-that label before changing the deployed Telegram rules, so an older image
-cannot be combined with callback rules that require in-place message editing.
+`dev.fkr.call-baxter.capability.telegram-edit-message=1` and the derived-image
+label `dev.fkr.call-baxter.capability.telegram-miniapp-runtime=1`. The build
+creates exactly one wheel from the reviewed `telegram-app-kit` checkout,
+installs that wheel without a source `PYTHONPATH`, and records its package
+version and SHA-256 as image labels. Docker Routes checks those labels before
+changing the deployed Home Control runtime, so an older or differently built
+image cannot be combined with the persistent Mini App sidecar.
