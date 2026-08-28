@@ -10,7 +10,16 @@ from .context import ContextFieldSpec, ContextSpec, PrimitiveType
 from .models import ActionDefinition, ActionExecutionContract, EventDefinition, IngressDefinition, PollerDefinition
 from .registry import Registry
 
-_VALID_TYPES: set[PrimitiveType] = {"string", "integer", "number", "boolean", "object", "array", "datetime"}
+_VALID_TYPES: set[PrimitiveType] = {
+    "string",
+    "integer",
+    "number",
+    "boolean",
+    "object",
+    "json_object",
+    "array",
+    "datetime",
+}
 
 
 def _is_primitive_type(value: str) -> TypeGuard[PrimitiveType]:

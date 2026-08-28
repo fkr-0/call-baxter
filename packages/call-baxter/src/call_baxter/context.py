@@ -1,11 +1,21 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-PrimitiveType = Literal['string', 'integer', 'number', 'boolean', 'object', 'array', 'datetime']
+PrimitiveType = Literal[
+    'string',
+    'integer',
+    'number',
+    'boolean',
+    'object',
+    'json_object',
+    'array',
+    'datetime',
+]
 
 
 class ContextFieldSpec(BaseModel):
@@ -51,6 +61,15 @@ def _matches_type(value: Any, type_name: PrimitiveType) -> bool:
         return isinstance(value, bool)
     if type_name == 'object':
         return isinstance(value, dict)
+    if type_name == 'json_object':
+        if isinstance(value, dict):
+            return True
+        if isinstance(value, str):
+            try:
+                return isinstance(json.loads(value), dict)
+            except json.JSONDecodeError:
+                return False
+        return False
     if type_name == 'array':
         return isinstance(value, list)
     if type_name == 'datetime':

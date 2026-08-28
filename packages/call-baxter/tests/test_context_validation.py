@@ -63,6 +63,21 @@ def test_context_spec_rejects_bool_as_number_and_reports_optional_errors() -> No
     ]
 
 
+def test_context_spec_accepts_json_object_as_mapping_or_encoded_mapping() -> None:
+    spec = ContextSpec(
+        required=[ContextFieldSpec(name='markup', type='json_object', description='Markup')]
+    )
+
+    assert spec.validate_payload({'markup': {'inline_keyboard': []}}) == []
+    assert spec.validate_payload({'markup': '{"inline_keyboard":[]}'}) == []
+    assert spec.validate_payload({'markup': '[]'}) == [
+        'invalid type for field markup: expected json_object'
+    ]
+    assert spec.validate_payload({'markup': 'not-json'}) == [
+        'invalid type for field markup: expected json_object'
+    ]
+
+
 def test_context_spec_serializes_required_and_optional_field_specs() -> None:
     spec = ContextSpec(
         required=[ContextFieldSpec(name='title', type='string', description='Title')],

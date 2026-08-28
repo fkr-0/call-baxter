@@ -233,7 +233,7 @@ def _send_message_definition() -> ActionDefinition:
             ],
             optional=[
                 ContextFieldSpec(name='reply_to_message_id', type='integer', description='Optional reply target'),
-                ContextFieldSpec(name='reply_markup', type='object', description='InlineKeyboardMarkup or ReplyKeyboardMarkup object'),
+                ContextFieldSpec(name='reply_markup', type='json_object', description='InlineKeyboardMarkup or ReplyKeyboardMarkup object or JSON object string'),
             ],
         ),
     )
@@ -347,7 +347,7 @@ def _edit_message_definition() -> ActionDefinition:
                 ContextFieldSpec(name='text', type='string', description='Replacement message text'),
             ],
             optional=[
-                ContextFieldSpec(name='reply_markup', type='string', description='JSON-encoded InlineKeyboardMarkup'),
+                ContextFieldSpec(name='reply_markup', type='json_object', description='InlineKeyboardMarkup object or JSON object string'),
             ],
         ),
     )
