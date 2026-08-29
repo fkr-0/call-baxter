@@ -26,6 +26,57 @@ Telegram message
 
 Persistent state is written below `docker/state/`.
 
+## Deployment model used in this tutorial
+
+This guide assumes the deployment host builds the image from a reviewed Git revision. The normal source-to-runtime path is:
+
+```text
+workstation
+  -> git push origin main
+  -> deployment host: git pull --ff-only
+  -> verify exact Git SHA
+  -> docker compose build --pull call-baxter
+  -> docker compose up -d
+```
+
+This is the simplest model for the repository as it is currently structured: the Compose file has a local `build:` definition and the Dockerfile installs `call-baxter`, `tg-agent-cli`, and `cb-wordpress-plugin` together. Do not copy a locally built image to the server unless you deliberately switch to an image-registry workflow with immutable tags or digests.
+
+On the deployment host, update and record the revision before changing containers:
+
+```bash
+git fetch origin
+git checkout main
+git pull --ff-only origin main
+git rev-parse HEAD
+```
+
+For a production registry workflow later, build once in CI, push a tag based on the Git SHA, and deploy by digest instead of rebuilding independently on every host.
+
+## Sample credentials used below
+
+All credentials in this block are **fake examples**. They are intentionally unsuitable for a real deployment. Replace every one of them before starting a public or persistent instance.
+
+```dotenv
+# Telegram example only; not a real usable bot token.
+TGCLI_BOT_TOKEN=123456789:AAExampleOnly_DoNotUse_0000000000000
+
+# WordPress integration account created later in this tutorial.
+WP_USERNAME=wp-bot
+WP_APP_PASSWORD="demo wp application password change me"
+
+# Local demo database credentials only.
+WORDPRESS_DB_NAME=wordpress
+WORDPRESS_DB_USER=wordpress
+WORDPRESS_DB_PASSWORD=demo-db-password-change-me
+WORDPRESS_DB_ROOT_PASSWORD=demo-root-password-change-me
+
+# Publication policy used by the example.
+WP_PUBLISH_STATUS=draft
+WP_REQUIRED_HASHTAG="#blog"
+```
+
+The sample values make the configuration shape easy to recognize; the actual setup steps below generate or obtain proper secrets instead of reusing these strings.
+
 ## Choose an ingestion mode
 
 | Mode | Use it when | Public DNS/HTTPS required | Compose command |
@@ -87,20 +138,22 @@ print("WORDPRESS_DB_ROOT_PASSWORD=" + secrets.token_hex(24))
 PY
 ```
 
-Edit `docker/.env` and set at least:
+Edit `docker/.env` and set at least the following. The values shown here retain the same fake/example shape from above; replace the Telegram and database credentials with your real generated values before starting the stack:
 
 ```dotenv
 TELEGRAM_POLL_ENABLED=true
-TGCLI_BOT_TOKEN=123456789:replace-with-the-real-token
+TGCLI_BOT_TOKEN=123456789:AAExampleOnly_DoNotUse_0000000000000
 
-WORDPRESS_DB_PASSWORD=replace-with-generated-value
-WORDPRESS_DB_ROOT_PASSWORD=replace-with-generated-value
+WORDPRESS_DB_PASSWORD=demo-db-password-change-me
+WORDPRESS_DB_ROOT_PASSWORD=demo-root-password-change-me
 
 WP_USERNAME=wp-bot
 WP_APP_PASSWORD="replace-after-wordpress-setup"
 WP_PUBLISH_STATUS=draft
 WP_REQUIRED_HASHTAG="#blog"
 ```
+
+For an actual deployment, the resulting file should contain the real BotFather token and the generated database passwords, not the demonstration strings above.
 
 For the first run, leave the webhook domain values as placeholders. Caddy is in an optional Compose profile and will not start in polling mode.
 
@@ -222,14 +275,22 @@ curl --fail-with-body --silent --show-error \
   --data-urlencode "drop_pending_updates=false"
 ```
 
-Build and start Call Baxter:
+Build the Call Baxter image on this deployment host, then start it:
 
 ```bash
-docker compose up -d --build call-baxter
+# Optional but useful for an audit trail.
+DEPLOY_SHA="$(git -C .. rev-parse HEAD)"
+printf 'deploying Call Baxter source revision %s\n' "$DEPLOY_SHA"
+
+docker compose build --pull call-baxter
+docker compose up -d call-baxter
 
 docker compose ps
+docker compose images call-baxter
 docker compose logs --tail=150 call-baxter
 ```
+
+The bundled `docker/Dockerfile` installs all three Python packages needed for this flow: `call-baxter`, `tg-agent-cli`, and `cb-wordpress-plugin`. The separate minimal `infra/` image is not sufficient for this tutorial because it deliberately omits the WordPress plugin.
 
 The Docker runtime config enables the `telegram.updates` schedule when `TELEGRAM_POLL_ENABLED=true`.
 
