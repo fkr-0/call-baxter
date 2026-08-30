@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
-import time
-import types
 import sys
+import types
+from datetime import datetime, timezone
 
 import pytest
 
@@ -17,9 +16,12 @@ def test_tg_07_parallel_chain_semantics(tmp_path):
     module = types.ModuleType('tests_contract_sleep_plugin')
     exec(
         """
+import threading
 import time
 from call_baxter.context import ContextFieldSpec, ContextSpec
 from call_baxter.models import ActionDefinition, ActionResult
+
+_barrier = threading.Barrier(2)
 
 def register(registry, config=None):
     registry.add_action_type(
@@ -36,6 +38,7 @@ def register(registry, config=None):
 
 def _exec_sleep(action, _runtime):
     ms = int(action.args['ms'])
+    _barrier.wait(timeout=2.0)
     time.sleep(ms / 1000.0)
     return ActionResult(ok=True, code='slept', outputs={'ms': ms})
         """,
@@ -80,7 +83,6 @@ def _exec_sleep(action, _runtime):
     )
     runtime = build_runtime(RuntimeFileConfig.load(config_path), database_url=tmp_path / 'cb.db')
 
-    started = time.monotonic()
     runtime.publish_event(
         EventEnvelope(
             source='system',
@@ -89,12 +91,10 @@ def _exec_sleep(action, _runtime):
             attrs={'message': 'tick'},
         )
     )
-    elapsed = time.monotonic() - started
 
     actions = runtime.list_actions(kind='test.sleep')
     assert len(actions) == 2
     assert all(row['status'] == 'ok' for row in actions)
-    assert elapsed < 0.28
 
 
 def test_tg_08_telegram_action_contracts_send_and_callback(tmp_path):
