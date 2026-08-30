@@ -474,7 +474,7 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Call Baxter Daemon",
-        version="0.7.5",  # kept in sync with pyproject.toml
+        version="0.7.6",  # kept in sync with pyproject.toml
         description="Event-driven runtime with plugin system and rule engine",
         lifespan=lifespan,
     )

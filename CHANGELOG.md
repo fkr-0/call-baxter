@@ -6,10 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-08-30
+
 ### Fixed
 
-- Aligned the Call Baxter lockfile's editable package version with `0.7.5`, so isolated
-  CI runners accept the committed dependency graph with `uv lock --check`.
+- Corrected the stale `0.7.4` editable-package metadata that remained in the `v0.7.5`
+  Call Baxter lockfile, so isolated CI runners accept the coordinated `0.7.6` dependency
+  graph with `uv lock --check`.
 - Made the minimal Docker smoke cleanup remove UID-10001-owned temporary XDG/data state
   from inside the container before deleting the host fixture, including rootless Docker hosts.
 - Replaced the parallel-rule contract's runner-speed cutoff with a barrier-based concurrency
@@ -312,3 +315,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 [0.7.3]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.3
 [0.7.4]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.4
 [0.7.5]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.5
+[0.7.6]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.6
