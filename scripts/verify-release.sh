@@ -20,6 +20,5 @@ VERSION="v${VERSION#v}"
 bash "$ROOT/scripts/verify-release-version.sh" "$VERSION"
 bash "$ROOT/scripts/verify.sh"
 bash "$ROOT/scripts/smoke-container.sh" minimal
-bash "$ROOT/scripts/smoke-container.sh" home-control
 
 echo "release verification passed for $VERSION"

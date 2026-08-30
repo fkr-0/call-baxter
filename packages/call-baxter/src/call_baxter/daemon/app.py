@@ -32,6 +32,30 @@ from ..ui import (
 
 
 _log = logging.getLogger(__name__)
+_service_log = logging.getLogger("uvicorn.error")
+
+
+class _HealthAccessFilter(logging.Filter):
+    """Suppress successful health-probe access lines without hiding other requests."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if not isinstance(args, tuple) or len(args) < 5:
+            return True
+        method = str(args[1]).upper()
+        path = str(args[2]).split("?", 1)[0]
+        try:
+            status = int(str(args[4]))
+        except (TypeError, ValueError):
+            return True
+        return not (method == "GET" and path == "/v1/health" and 200 <= status < 300)
+
+
+def _install_health_access_filter() -> None:
+    access_logger = logging.getLogger("uvicorn.access")
+    if any(isinstance(item, _HealthAccessFilter) for item in access_logger.filters):
+        return
+    access_logger.addFilter(_HealthAccessFilter())
 
 
 class RuleValidationPayload(BaseModel):
@@ -120,9 +144,33 @@ async def _run_schedule_loop(
     """Run due schedules continuously without blocking the ASGI event loop."""
     while not stop_event.is_set():
         try:
-            await asyncio.to_thread(runtime.run_due_schedules)
+            results = await asyncio.to_thread(runtime.run_due_schedules)
+            for result in results:
+                error = result.get("error")
+                if error:
+                    _service_log.error(
+                        "Schedule run failed: name=%s poller=%s error=%s",
+                        result.get("name"),
+                        result.get("poller"),
+                        error,
+                    )
+                    continue
+                emitted_refs = result.get("emitted_refs") or []
+                _service_log.info(
+                    "Schedule run completed: name=%s poller=%s emitted=%d",
+                    result.get("name"),
+                    result.get("poller"),
+                    len(emitted_refs),
+                )
+                heartbeat_warning = result.get("lease_heartbeat_warning")
+                if heartbeat_warning:
+                    _service_log.warning(
+                        "Schedule lease heartbeat warning: name=%s warning=%s",
+                        result.get("name"),
+                        heartbeat_warning,
+                    )
         except Exception:
-            _log.exception("Background schedule tick failed")
+            _service_log.exception("Background schedule tick failed")
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
         except TimeoutError:
@@ -166,14 +214,14 @@ async def _run_config_reload_loop(
             continue
         last_signature = signature
         if signature is None:
-            _log.warning("Runtime config disappeared; keeping active configuration: %s", config_path)
+            _service_log.warning("Runtime config disappeared; keeping active configuration: %s", config_path)
             continue
         try:
             result = await asyncio.to_thread(runtime.reload)
         except Exception:
-            _log.exception("Automatic runtime config reload failed; keeping active configuration")
+            _service_log.exception("Automatic runtime config reload failed; keeping active configuration")
         else:
-            _log.info("Runtime config reloaded automatically: %s", result)
+            _service_log.info("Runtime config reloaded automatically: %s", result)
 
 
 def _ingress_exists(runtime: RuntimeApp, name: str) -> bool:
@@ -333,8 +381,32 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        # Uvicorn configures its access logger immediately before starting the
+        # lifespan. Install the filter here as well as in cli_cmd() so the
+        # health-probe suppression survives that logger configuration step.
+        _install_health_access_filter()
         stop_event = asyncio.Event()
         service_tasks: list[asyncio.Task[None]] = []
+        configured_schedules = [
+            {
+                "name": schedule.get("name"),
+                "poller": schedule.get("poller"),
+                "enabled": bool(schedule.get("enabled")),
+                "interval_seconds": schedule.get("interval_seconds"),
+            }
+            for schedule in runtime.db.list_schedules()
+        ]
+        _service_log.info(
+            "Call Baxter runtime setup succeeded: mode=daemon plugins=%d rules=%d schedules=%s",
+            len(runtime.list_plugins()),
+            len(runtime.list_rules()),
+            configured_schedules,
+        )
+        _service_log.info(
+            "Background scheduler setup state: enabled=%s tick_seconds=%s",
+            scheduler_enabled,
+            scheduler_tick_seconds,
+        )
         if scheduler_enabled:
             service_tasks.append(
                 asyncio.create_task(
@@ -346,6 +418,20 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
                     name="call-baxter-schedule-runner",
                 )
             )
+            _service_log.info("Background scheduler setup succeeded")
+            if not any(item["enabled"] for item in configured_schedules):
+                _service_log.warning("Background scheduler enabled but no schedules are enabled")
+        else:
+            _service_log.warning(
+                "Background scheduler setup disabled by CALL_BAXTER_SCHEDULER_ENABLED"
+            )
+
+        _service_log.info(
+            "Automatic config reload setup state: enabled=%s interval_seconds=%s config=%s",
+            config_reload_enabled,
+            config_reload_seconds,
+            Path(config_file).resolve(),
+        )
         if config_reload_enabled:
             service_tasks.append(
                 asyncio.create_task(
@@ -357,6 +443,11 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
                     ),
                     name="call-baxter-config-reloader",
                 )
+            )
+            _service_log.info("Automatic config reload setup succeeded")
+        else:
+            _service_log.warning(
+                "Automatic config reload setup disabled by CALL_BAXTER_CONFIG_RELOAD_ENABLED"
             )
         app.state.service_stop_event = stop_event
         app.state.service_tasks = service_tasks
@@ -383,7 +474,7 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Call Baxter Daemon",
-        version="0.7.4",  # kept in sync with pyproject.toml
+        version="0.7.5",  # kept in sync with pyproject.toml
         description="Event-driven runtime with plugin system and rule engine",
         lifespan=lifespan,
     )
@@ -791,7 +882,17 @@ class DaemonSettings(BaseSettings):
 
     def cli_cmd(self) -> None:
         """Start the daemon HTTP server."""
-        app = create_app(self.config_file, self.database_url)
+        _install_health_access_filter()
+        try:
+            app = create_app(self.config_file, self.database_url)
+        except Exception:
+            logging.basicConfig(level=logging.INFO)
+            _service_log.exception(
+                "Call Baxter runtime setup failed: config=%s database=%s",
+                self.config_file,
+                self.database_url or "config-default",
+            )
+            raise
         uvicorn_kwargs = _uvicorn_kwargs(host=self.host, port=self.port, uds=self.uds)
         uvicorn.run(app, **uvicorn_kwargs)
 

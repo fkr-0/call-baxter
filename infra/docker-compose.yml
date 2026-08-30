@@ -17,16 +17,12 @@ services:
       - path: .env
         required: false
     environment:
-      TZ: ${TZ:-Europe/Berlin}
-      TGCLI_BOT_TOKEN: ${TGCLI_BOT_TOKEN:?TGCLI_BOT_TOKEN is required}
-      TELEGRAM_API_BASE: ${TELEGRAM_API_BASE:-https://api.telegram.org}
-      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:?TELEGRAM_WEBHOOK_SECRET is required}
-      TELEGRAM_POLL_ENABLED: ${TELEGRAM_POLL_ENABLED:-false}
-      TELEGRAM_POLL_INTERVAL_SECONDS: ${TELEGRAM_POLL_INTERVAL_SECONDS:-60}
-      TELEGRAM_POLL_TIMEOUT_SECONDS: ${TELEGRAM_POLL_TIMEOUT_SECONDS:-10}
-      TELEGRAM_POLL_LIMIT: ${TELEGRAM_POLL_LIMIT:-100}
-      TELEGRAM_ALLOWED_UPDATES: ${TELEGRAM_ALLOWED_UPDATES:-message,edited_message,callback_query,message_reaction}
-      TG_MEDIA_STORAGE_MODE: ${TG_MEDIA_STORAGE_MODE:-file}
+      HOME: /srv/data/home
+      XDG_CONFIG_HOME: /srv/data/xdg/config
+      XDG_DATA_HOME: /srv/data/xdg/data
+      XDG_CACHE_HOME: /srv/data/xdg/cache
+      XDG_STATE_HOME: /srv/data/xdg/state
+      TGCLI_DATABASE_URL: /srv/data/tg.db
     volumes:
       - ./run:/srv/run
       - ./data:/srv/data

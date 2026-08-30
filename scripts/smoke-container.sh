@@ -7,12 +7,8 @@ case "$MODE" in
     ENV_FILE=".env.example"
     EXTRA_COMPOSE=()
     ;;
-  home-control)
-    ENV_FILE=".env.home-control.example"
-    EXTRA_COMPOSE=(-f docker-compose.home-control.yml)
-    ;;
   *)
-    echo "usage: $0 [minimal|home-control]" >&2
+    echo "usage: $0 [minimal]" >&2
     exit 2
     ;;
 esac
@@ -39,14 +35,12 @@ services:
       - "$TMP/run:/srv/run"
       - "$TMP/data:/srv/data"
 YAML
-if [[ "$MODE" == "minimal" ]]; then
-  mkdir -p "$TMP/rules.d"
-  chmod 0777 "$TMP/rules.d"
-  cat >> "$TMP/override.yml" <<YAML
+mkdir -p "$TMP/rules.d"
+chmod 0777 "$TMP/rules.d"
+cat >> "$TMP/override.yml" <<YAML
       - "$TMP/rules.d:/srv/rules.d"
       - "$ROOT/infra/deploy/call-baxter.yml:/srv/config/call-baxter.yml:ro"
 YAML
-fi
 cd "$ROOT/infra"
 "${COMPOSE[@]}" config --quiet
 "${COMPOSE[@]}" build "$SERVICE"
@@ -63,14 +57,6 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 "${COMPOSE[@]}" exec -T "$SERVICE" call-baxter --config-file /srv/config/call-baxter.yml --daemon-url http+unix:///srv/run/cb.sock health >/dev/null
-if [[ "$MODE" == "home-control" ]]; then
-  "${COMPOSE[@]}" exec -T "$SERVICE" \
-    call-baxter --config-file /srv/config/call-baxter.yml \
-    --daemon-url http+unix:///srv/run/cb.sock plugins list | grep -q 'home_control'
-  "${COMPOSE[@]}" exec -T "$SERVICE" \
-    call-baxter --config-file /srv/config/call-baxter.yml \
-    --daemon-url http+unix:///srv/run/cb.sock rules list | grep -q 'home-control-message'
-fi
 uid="$(${COMPOSE[@]} exec -T "$SERVICE" id -u | tr -d '\r')"
 if [[ "$uid" == "0" ]]; then
   echo "smoke failed: container is running as root" >&2

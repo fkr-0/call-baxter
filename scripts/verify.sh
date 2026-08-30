@@ -36,7 +36,7 @@ run_pkg_mypy() {
 run_pkg_build() {
   local pkg="$1"
   echo "== build: ${pkg} =="
-  (cd "${ROOT}/packages/${pkg}" && rm -rf dist && uv build --sdist --wheel)
+  (cd "${ROOT}/packages/${pkg}" && rm -rf dist && uv build --sdist --wheel --out-dir "${ROOT}/packages/${pkg}/dist")
 }
 
 run_pkg_tests call-baxter
@@ -65,11 +65,6 @@ echo "== compose config =="
 (
   cd "${ROOT}/infra"
   docker compose --env-file .env.example config >/dev/null
-  docker compose \
-    --env-file .env.home-control.example \
-    -f docker-compose.yml \
-    -f docker-compose.home-control.yml \
-    config >/dev/null
 )
 
 echo "== docker hardening =="

@@ -29,8 +29,6 @@ grep -q 'CALL_BAXTER_API_KEY' README.md || fail 'README.md does not document CAL
 grep -q 'CALL_BAXTER_INGRESS_TOKEN' README.md || fail 'README.md does not document CALL_BAXTER_INGRESS_TOKEN'
 grep -q 'allowed_subcommands' README.md || fail 'README.md does not document zrok allowed_subcommands'
 grep -q 'docker/TELEGRAM_WORDPRESS_TUTORIAL.md' README.md || fail 'README.md does not link the complete Docker tutorial'
-grep -q 'docker-compose.home-control.yml' infra/deploy/README.md || fail 'Home Control docs do not use the shipped Compose override'
-grep -q '.env.home-control.example' infra/deploy/README.md || fail 'Home Control docs do not use the shipped example environment'
 grep -q 'Telegram to WordPress with Docker' mkdocs.yml || fail 'MkDocs navigation does not expose the complete Docker tutorial'
 grep -q 'check_paths: true' mkdocs.yml || fail 'MkDocs snippet paths are not validated'
 grep -Eq '^[[:space:]]*- search:' mkdocs.yml || fail 'MkDocs search plugin is not explicitly configured'

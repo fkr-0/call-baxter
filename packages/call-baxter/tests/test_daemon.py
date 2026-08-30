@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 import logging
 import time
@@ -6,8 +7,90 @@ from typing import Any
 from fastapi.testclient import TestClient
 import pytest
 
-from call_baxter.daemon.app import create_app
+from call_baxter.daemon.app import _HealthAccessFilter, _run_schedule_loop, create_app
 from call_baxter.models import IngressResult
+
+
+def test_health_access_filter_only_suppresses_successful_health_requests() -> None:
+    access_filter = _HealthAccessFilter()
+
+    def record(method: str, path: str, status: int) -> logging.LogRecord:
+        return logging.LogRecord(
+            name='uvicorn.access',
+            level=logging.INFO,
+            pathname=__file__,
+            lineno=1,
+            msg='%s - "%s %s HTTP/%s" %d',
+            args=('local', method, path, '1.1', status),
+            exc_info=None,
+        )
+
+    assert access_filter.filter(record('GET', '/v1/health', 200)) is False
+    assert access_filter.filter(record('GET', '/v1/health?verbose=1', 204)) is False
+    assert access_filter.filter(record('GET', '/v1/health', 500)) is True
+    assert access_filter.filter(record('GET', '/v1/schedules', 200)) is True
+
+
+def test_schedule_loop_logs_each_success_and_failure(caplog: pytest.LogCaptureFixture) -> None:
+    class RuntimeStub:
+        calls = 0
+
+        def run_due_schedules(self) -> list[dict[str, object]]:
+            self.calls += 1
+            if self.calls > 1:
+                return []
+            return [
+                {'name': 'heartbeat', 'poller': 'system.heartbeat', 'emitted_refs': ['evt:1']},
+                {'name': 'telegram', 'poller': 'telegram.updates', 'error': 'offline'},
+            ]
+
+    async def exercise() -> None:
+        stop_event = asyncio.Event()
+        task = asyncio.create_task(
+            _run_schedule_loop(
+                RuntimeStub(),  # type: ignore[arg-type]
+                interval_seconds=0.01,
+                stop_event=stop_event,
+            )
+        )
+        await asyncio.sleep(0.03)
+        stop_event.set()
+        await task
+
+    caplog.set_level(logging.INFO, logger='uvicorn.error')
+    asyncio.run(exercise())
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any('Schedule run completed: name=heartbeat' in message for message in messages)
+    assert any('Schedule run failed: name=telegram' in message for message in messages)
+
+
+def test_lifespan_logs_optional_service_setup_state(
+    tmp_path: Path,
+    monkeypatch: Any,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv('CALL_BAXTER_SCHEDULER_ENABLED', 'false')
+    monkeypatch.setenv('CALL_BAXTER_CONFIG_RELOAD_ENABLED', 'false')
+    rules_dir = tmp_path / 'rules.d'
+    rules_dir.mkdir()
+    config_path = tmp_path / 'config.yml'
+    config_path.write_text(
+        f'plugins: []\nrules_dir: {rules_dir}\nschedules: []\n',
+        encoding='utf-8',
+    )
+    app = create_app(str(config_path), str(tmp_path / 'cb.db'))
+    caplog.set_level(logging.INFO, logger='uvicorn.error')
+
+    with TestClient(app):
+        pass
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any('Call Baxter runtime setup succeeded' in message for message in messages)
+    assert any('Background scheduler setup state: enabled=False' in message for message in messages)
+    assert any('Background scheduler setup disabled' in message for message in messages)
+    assert any('Automatic config reload setup state: enabled=False' in message for message in messages)
+    assert any('Automatic config reload setup disabled' in message for message in messages)
 
 
 def test_daemon_exposes_health_and_ingress(tmp_path: Path) -> None:

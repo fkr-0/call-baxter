@@ -1,18 +1,18 @@
 # Replace TGEX with Call Baxter
 
-Call Baxter `v0.7.3` includes a TGEX/`telegras2` compatibility mode. It preserves the operational contracts used by a running TGEX deployment while executing the Call Baxter runtime, Telegram projection package, and WordPress plugin.
+Call Baxter `v0.7.5` includes a TGEX/`telegras2` compatibility mode. It preserves the operational contracts used by a running TGEX deployment while executing the Call Baxter runtime, Telegram projection package, and WordPress plugin.
 
 The compatibility layer is intended for a low-risk service cutover. It is not a source-level emulation of TGEX internals.
 
 ## Install the coordinated release
 
-Install all three `v0.7.3` Python artifacts into the same environment:
+Install all three `v0.7.5` Python artifacts into the same environment:
 
 ```bash
 python -m pip install \
-  call_baxter-0.7.3-py3-none-any.whl \
-  tg_agent_cli-0.7.3-py3-none-any.whl \
-  cb_wordpress_plugin-0.7.3-py3-none-any.whl
+  call_baxter-0.7.5-py3-none-any.whl \
+  tg_agent_cli-0.7.5-py3-none-any.whl \
+  cb_wordpress_plugin-0.7.5-py3-none-any.whl
 ```
 
 The `call-baxter` package installs both legacy command names:
@@ -133,7 +133,7 @@ Also capture the active Telegram webhook before changing the process:
 telegras2 webhook-info --output-format json > webhook.pre-call-baxter.json
 ```
 
-### 2. Stop TGEX and install `v0.7.3`
+### 2. Stop TGEX and install `v0.7.5`
 
 Stop the old process without deleting its database or media directories, then install the three coordinated wheels.
 
@@ -311,4 +311,4 @@ After compatibility mode is stable, migrate intentionally to native configuratio
 - use `/v1/*`, `/ui`, and the `tg` CLI as the primary operator surfaces;
 - remove legacy environment aliases and introspection clients only after consumers have moved.
 
-This second step is optional. Compatibility mode is a supported deployment surface for the `v0.7.3` release.
+This second step is optional. Compatibility mode is a supported deployment surface for the `v0.7.5` release.

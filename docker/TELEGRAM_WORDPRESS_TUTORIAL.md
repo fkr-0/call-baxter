@@ -58,7 +58,7 @@ All credentials in this block are **fake examples**. They are intentionally unsu
 
 ```dotenv
 # Telegram example only; not a real usable bot token.
-TGCLI_BOT_TOKEN=123456789:AAExampleOnly_DoNotUse_0000000000000
+TGCLI_BOT_TOKEN=123456:EXAMPLE_ONLY_REPLACE_ME
 
 # WordPress integration account created later in this tutorial.
 WP_USERNAME=wp-bot
@@ -142,7 +142,7 @@ Edit `docker/.env` and set at least the following. The values shown here retain 
 
 ```dotenv
 TELEGRAM_POLL_ENABLED=true
-TGCLI_BOT_TOKEN=123456789:AAExampleOnly_DoNotUse_0000000000000
+TGCLI_BOT_TOKEN=123456:EXAMPLE_ONLY_REPLACE_ME
 
 WORDPRESS_DB_PASSWORD=demo-db-password-change-me
 WORDPRESS_DB_ROOT_PASSWORD=demo-root-password-change-me

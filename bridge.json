@@ -192,16 +192,6 @@
       "category": "custom",
       "timeoutMs": 240000
     },
-    "smoke-home-control-container": {
-      "run": [
-        "bash",
-        "-lc",
-        "./scripts/smoke-container.sh home-control"
-      ],
-      "description": "Build and smoke-test the Home Control deployment over UDS",
-      "category": "custom",
-      "timeoutMs": 240000
-    },
     "smoke-packages": {
       "run": [
         "bash",

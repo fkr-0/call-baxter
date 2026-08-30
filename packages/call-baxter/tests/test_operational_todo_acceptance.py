@@ -214,7 +214,7 @@ def test_config_file_changes_reload_live_and_invalid_config_is_atomic(
     app = create_app(str(config_path), str(tmp_path / "state.db"))
 
     with TestClient(app) as client:
-        caplog.set_level(logging.INFO, logger="call_baxter.daemon.app")
+        caplog.set_level(logging.INFO, logger="uvicorn.error")
         assert client.get("/v1/rules").json()["items"] == []
 
         replacement = tmp_path / "valid-replacement.yml"

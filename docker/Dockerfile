@@ -1,7 +1,12 @@
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    HOME=/srv/data/home \
+    XDG_CONFIG_HOME=/srv/data/xdg/config \
+    XDG_DATA_HOME=/srv/data/xdg/data \
+    XDG_CACHE_HOME=/srv/data/xdg/cache \
+    XDG_STATE_HOME=/srv/data/xdg/state
 
 WORKDIR /opt/baxter
 
@@ -17,8 +22,9 @@ RUN chmod +x /usr/local/bin/call-baxter-container \
       /opt/baxter/wordpress-plugin
 
 RUN groupadd --system --gid 10001 call-baxter \
-    && useradd --system --uid 10001 --gid call-baxter --home-dir /srv call-baxter \
+    && useradd --system --uid 10001 --gid call-baxter --home-dir /srv/data/home call-baxter \
     && mkdir -p /srv/run /srv/data /srv/rules.d /srv/data/tg-media /srv/config \
+      /srv/data/home /srv/data/xdg/config /srv/data/xdg/data /srv/data/xdg/cache /srv/data/xdg/state \
     && chown -R call-baxter:call-baxter /srv
 
 USER call-baxter
