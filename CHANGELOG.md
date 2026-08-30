@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Aligned the Call Baxter lockfile's editable package version with `0.7.5`, so isolated
+  CI runners accept the committed dependency graph with `uv lock --check`.
+- Made the minimal Docker smoke cleanup remove UID-10001-owned temporary XDG/data state
+  from inside the container before deleting the host fixture, including rootless Docker hosts.
+
 ## [0.7.5] - 2026-08-30
 
 ### Added

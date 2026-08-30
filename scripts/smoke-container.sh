@@ -24,7 +24,21 @@ COMPOSE=(
   "${EXTRA_COMPOSE[@]}"
   -f "$TMP/override.yml"
 )
-cleanup(){ (cd "$ROOT/infra" && "${COMPOSE[@]}" down --remove-orphans --volumes >/dev/null 2>&1) || true; rm -rf "$TMP"; }
+cleanup() {
+  # The smoke service deliberately runs as UID 10001 and creates XDG state
+  # beneath the temporary /srv/data bind mount. Rootless Docker cannot chmod
+  # those mapped-UID files as container root, so let the service UID remove its
+  # own temporary state before the host removes the now-empty fixture tree.
+  # Production mounts are never touched: the smoke override binds only $TMP.
+  (
+    cd "$ROOT/infra"
+    "${COMPOSE[@]}" run --rm --no-deps --entrypoint sh "$SERVICE" \
+      -c 'rm -rf /srv/run/* /srv/run/.[!.]* /srv/run/..?* /srv/data/* /srv/data/.[!.]* /srv/data/..?*' \
+      >/dev/null 2>&1
+  ) || true
+  (cd "$ROOT/infra" && "${COMPOSE[@]}" down --remove-orphans --volumes >/dev/null 2>&1) || true
+  rm -rf "$TMP"
+}
 trap cleanup EXIT
 mkdir -p "$TMP/run" "$TMP/data"
 chmod 0777 "$TMP/run" "$TMP/data"
