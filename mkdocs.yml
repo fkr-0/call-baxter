@@ -1,5 +1,5 @@
 site_name: Call Baxter
-site_description: Monorepo documentation for the call-baxter runtime, Telegram tooling, and WordPress bridge.
+site_description: Monorepo documentation for the call-baxter runtime, Telegram tooling, WordPress bridge, and social publishing plugins.
 site_author: Call Baxter contributors
 site_url: https://fkr-0.github.io/call-baxter/
 repo_url: https://github.com/fkr-0/call-baxter
@@ -14,6 +14,7 @@ watch:
   - packages/call-baxter
   - packages/tg-agent-cli
   - packages/wordpress-plugin
+  - packages/social-plugin
 
 theme:
   name: material
@@ -140,5 +141,11 @@ nav:
       - Architecture: cb-wordpress-plugin/architecture.md
       - call-baxter Integration: cb-wordpress-plugin/call-baxter-integration.md
       - E2E Tutorial: cb-wordpress-plugin/e2e-telegram-webhook-to-wordpress.md
+  - cb-social-plugin:
+      - Overview: cb-social-plugin/overview.md
+      - Bluesky: cb-social-plugin/bluesky.md
+      - Mastodon: cb-social-plugin/mastodon.md
+      - X: cb-social-plugin/x.md
+      - call-baxter Integration: cb-social-plugin/call-baxter-integration.md
   - Contributing:
       - Building documentation: building-documentation.md

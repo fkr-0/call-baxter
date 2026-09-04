@@ -22,3 +22,4 @@ run_package_coverage() {
 run_package_coverage packages/call-baxter call_baxter 85
 run_package_coverage packages/tg-agent-cli tg_agent_cli 69.9
 run_package_coverage packages/wordpress-plugin cb_wordpress_plugin 89.5
+run_package_coverage packages/social-plugin cb_social_plugin 77

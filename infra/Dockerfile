@@ -14,10 +14,14 @@ WORKDIR /opt/baxter
 
 COPY packages/call-baxter /opt/baxter/call-baxter
 COPY packages/tg-agent-cli /opt/baxter/tg-agent-cli
+COPY packages/social-plugin /opt/baxter/social-plugin
 COPY infra/deploy/entrypoint-call-baxter.sh /usr/local/bin/call-baxter-container
 
 RUN chmod +x /usr/local/bin/call-baxter-container \
-    && pip install --no-cache-dir /opt/baxter/call-baxter /opt/baxter/tg-agent-cli
+    && pip install --no-cache-dir \
+      /opt/baxter/call-baxter \
+      /opt/baxter/tg-agent-cli \
+      /opt/baxter/social-plugin
 
 RUN groupadd --system --gid 10001 call-baxter \
     && useradd --system --uid 10001 --gid call-baxter --home-dir /srv/data/home call-baxter \

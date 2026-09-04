@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "call-baxter"
-version = "0.7.8"
+version = "0.8.0"
 description = "Generic callback runtime scaffold with daemon, CLI, YAML rules, plugin registry, and Telegram sketch"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -11,6 +11,7 @@ for project in \
   packages/call-baxter \
   packages/tg-agent-cli \
   packages/wordpress-plugin \
+  packages/social-plugin \
   tools/docs; do
   (cd "$ROOT/$project" && uv lock --check)
 done
@@ -42,14 +43,17 @@ run_pkg_build() {
 run_pkg_tests call-baxter
 run_pkg_tests tg-agent-cli
 run_pkg_tests wordpress-plugin
+run_pkg_tests social-plugin
 
 run_pkg_ruff call-baxter
 run_pkg_ruff tg-agent-cli
 run_pkg_ruff wordpress-plugin
+run_pkg_ruff social-plugin
 
 run_pkg_mypy call-baxter
 run_pkg_mypy tg-agent-cli
 run_pkg_mypy wordpress-plugin
+run_pkg_mypy social-plugin
 
 echo "== coordinated release version =="
 bash "${ROOT}/scripts/verify-release-version.sh"
@@ -57,6 +61,7 @@ bash "${ROOT}/scripts/verify-release-version.sh"
 run_pkg_build call-baxter
 run_pkg_build tg-agent-cli
 run_pkg_build wordpress-plugin
+run_pkg_build social-plugin
 
 echo "== installed release artifacts =="
 bash "${ROOT}/scripts/smoke-packages.sh"

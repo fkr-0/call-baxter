@@ -21,6 +21,7 @@ package_files = {
     "call-baxter": root / "packages/call-baxter/pyproject.toml",
     "tg-agent-cli": root / "packages/tg-agent-cli/pyproject.toml",
     "cb-wordpress-plugin": root / "packages/wordpress-plugin/pyproject.toml",
+    "cb-social-plugin": root / "packages/social-plugin/pyproject.toml",
 }
 
 versions: dict[str, str] = {}
@@ -70,6 +71,15 @@ for dependency in (f"call-baxter>={version}", f"tg-agent-cli>={version}"):
             f"WordPress plugin dependency is not coordinated: missing {dependency}"
         )
 
+social_dependencies = {
+    str(item) for item in projects["cb-social-plugin"].get("dependencies", [])
+}
+for dependency in (f"call-baxter>={version}", f"tg-agent-cli>={version}"):
+    if dependency not in social_dependencies:
+        raise SystemExit(
+            f"Social plugin dependency is not coordinated: missing {dependency}"
+        )
+
 changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
 if not re.search(rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$", changelog, re.MULTILINE):
     raise SystemExit(f"CHANGELOG.md has no dated {version} release heading")
@@ -87,6 +97,7 @@ expected_wheels = (
     f"call_baxter-{version}-py3-none-any.whl",
     f"tg_agent_cli-{version}-py3-none-any.whl",
     f"cb_wordpress_plugin-{version}-py3-none-any.whl",
+    f"cb_social_plugin-{version}-py3-none-any.whl",
 )
 for wheel in expected_wheels:
     if wheel not in migration:

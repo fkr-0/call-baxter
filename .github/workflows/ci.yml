@@ -26,6 +26,7 @@ jobs:
           - call-baxter
           - tg-agent-cli
           - wordpress-plugin
+          - social-plugin
     steps:
       - name: Check out repository
         uses: actions/checkout@v7.0.0
@@ -58,6 +59,7 @@ jobs:
           - call-baxter
           - tg-agent-cli
           - wordpress-plugin
+          - social-plugin
     steps:
       - name: Check out repository
         uses: actions/checkout@v7.0.0

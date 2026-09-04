@@ -2,9 +2,36 @@
 
 All notable changes to the coordinated Call Baxter release are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the three Python packages use the same release version.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the coordinated Python packages use the same release version.
 
 ## [Unreleased]
+
+## [0.8.0] - 2026-09-04
+
+### Added
+
+- Added the `cb-social-plugin` distribution with separate `bluesky`, `mastodon`, and `x`
+  Call Baxter plugin entry points. Each provider exposes native create/delete/media actions plus a
+  Telegram `mirror_telegram_message` action and due-media-group flush action sharing durable source
+  mappings, hashtag filtering, dry-run behavior, and Telegram image acquisition with the WordPress
+  bridge convention.
+- Bluesky mirrors use deterministic AT Protocol record keys and `putRecord` upserts, Mastodon
+  mirrors use deterministic create idempotency keys plus native status edits, and X mirrors use the
+  current v2 edit contract with `edit_options.previous_post_id` while retaining explicit `ignore`
+  and non-atomic `replace` policies.
+
+### Documentation
+
+- Added dedicated Bluesky, Mastodon, and X reference pages covering authentication, native actions,
+  Telegram mirroring, media behavior, edit/idempotency boundaries, and operational limitations.
+
+### Known limitations
+
+- The first social-media mirror slice intentionally supports images only. Video/GIF processing is
+  provider-specific and remains out of scope for this alpha-quality minor release.
+- Provider HTTP behavior is covered with deterministic mocked transports in the repository test
+  suite; live production-account credential smokes are deployment-specific and are not part of the
+  repository release gate.
 
 ## [0.7.8] - 2026-09-04
 
@@ -368,3 +395,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 [0.7.6]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.6
 [0.7.7]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.7
 [0.7.8]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.8
+[0.8.0]: https://github.com/fkr-0/call-baxter/releases/tag/v0.8.0

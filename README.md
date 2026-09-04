@@ -12,6 +12,9 @@ Monorepo layout:
 - `packages/wordpress-plugin`:
   - WordPress bridge plugin for mirroring Telegram events into WordPress posts
   - idempotent media upload, hashtag routing, and gallery support
+- `packages/social-plugin`:
+  - Bluesky, Mastodon, and X publishing plugins
+  - native provider actions plus durable Telegram mirror/album-flush actions
 - `infra`:
   - Docker/Compose and Caddy deployment assets
 - `rules.d`:
@@ -53,7 +56,7 @@ After the wheels have been built, their focused installed-artifact smoke test is
 The complete release gate additionally starts both shipped container configurations:
 
 ```bash
-./scripts/verify-release.sh v0.7.8
+./scripts/verify-release.sh v0.8.0
 ```
 
 Focused infra todo verification is also available with:
@@ -84,21 +87,23 @@ docker compose up -d --build
 
 Then follow `docker/TELEGRAM_WORDPRESS_TUTORIAL.md` to install WordPress, create the integration user and application password, verify the REST API, publish a real `#blog` message, and optionally switch to HTTPS webhook mode.
 
-Use `infra/` only for the minimal Call Baxter + Caddy layout. That image does not contain the WordPress plugin and does not run WordPress or MariaDB.
+Use `infra/` only for the minimal Call Baxter + Caddy layout. That image includes the social publishing plugins, but does not contain the WordPress plugin and does not run WordPress or MariaDB.
 
-## TGEX replacement release
+## Coordinated release
 
-Release `v0.7.8` ships `call-baxter`, `tg-agent-cli`, and `cb-wordpress-plugin` as one coordinated replacement for the former TGEX/`telegras2` application.
+Release `v0.8.0` ships `call-baxter`, `tg-agent-cli`, `cb-wordpress-plugin`, and
+`cb-social-plugin` as one coordinated package set. The first three remain the TGEX/`telegras2`
+replacement surface; the social package adds independently configurable Bluesky, Mastodon, and X
+publishing actions.
 
-This patch release modularizes the `cb` CLI around focused command modules, adds concise
-positional operator forms, keeps Telegram reingestion in the Telegram CLI extension, and exposes
-redacted active runtime configuration through `cb config show` and `GET /v1/config`. The
-operational acceptance metadata validated in
-`v0.7.1` remains part of the release verification contract.
+This minor release adds the social publishing plugin family and per-provider documentation while
+retaining the modular `cb` CLI, Telegram reingestion, redacted runtime configuration, and the
+operational acceptance metadata established by the 0.7 release line.
 
 The `call-baxter` package installs compatible `telegras` and `telegras2` launchers. Existing webhook and polling deployments can retain the legacy command names, environment aliases, webhook path, `/healthz`, and `/internal/introspection/*` clients while the process runs the Call Baxter runtime.
 
-Install all three release artifacts into the same environment, preserve the existing TGEX environment, and initialize compatibility state:
+Install the coordinated release artifacts into the same environment, preserve the existing TGEX
+environment, and initialize compatibility state:
 
 ```bash
 telegras2 db-init

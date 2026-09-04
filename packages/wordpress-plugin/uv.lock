@@ -79,7 +79,7 @@ wheels = [
 
 [[package]]
 name = "call-baxter"
-version = "0.7.8"
+version = "0.8.0"
 source = { editable = "../call-baxter" }
 dependencies = [
     { name = "fastapi" },
@@ -125,7 +125,7 @@ dev = [
 
 [[package]]
 name = "cb-wordpress-plugin"
-version = "0.7.8"
+version = "0.8.0"
 source = { editable = "." }
 dependencies = [
     { name = "call-baxter" },
@@ -779,7 +779,7 @@ wheels = [
 
 [[package]]
 name = "tg-agent-cli"
-version = "0.7.8"
+version = "0.8.0"
 source = { editable = "../tg-agent-cli" }
 dependencies = [
     { name = "fastapi" },

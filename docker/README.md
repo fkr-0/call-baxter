@@ -4,7 +4,8 @@ This directory is the complete Telegram-to-WordPress example stack. It builds on
 
 - `call-baxter`;
 - `tg-agent-cli`;
-- `cb-wordpress-plugin`.
+- `cb-wordpress-plugin`;
+- `cb-social-plugin` (Bluesky, Mastodon, and X publishing plugins; not required by the WordPress example flow).
 
 Compose adds MariaDB, WordPress, and an optional Caddy webhook proxy.
 

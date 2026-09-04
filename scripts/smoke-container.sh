@@ -71,6 +71,16 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 "${COMPOSE[@]}" exec -T "$SERVICE" call-baxter --config-file /srv/config/call-baxter.yml --daemon-url http+unix:///srv/run/cb.sock health >/dev/null
+"${COMPOSE[@]}" exec -T "$SERVICE" python -c '
+from importlib.metadata import entry_points, version
+
+if version("cb-social-plugin") != version("call-baxter"):
+    raise SystemExit("smoke failed: cb-social-plugin version is not coordinated")
+available = {item.name for item in entry_points(group="call_baxter.plugins")}
+missing = {"bluesky", "mastodon", "x"} - available
+if missing:
+    raise SystemExit(f"smoke failed: social plugin entry points missing: {sorted(missing)}")
+'
 uid="$(${COMPOSE[@]} exec -T "$SERVICE" id -u | tr -d '\r')"
 if [[ "$uid" == "0" ]]; then
   echo "smoke failed: container is running as root" >&2

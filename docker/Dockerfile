@@ -13,11 +13,13 @@ WORKDIR /opt/baxter
 COPY packages/call-baxter /opt/baxter/call-baxter
 COPY packages/tg-agent-cli /opt/baxter/tg-agent-cli
 COPY packages/wordpress-plugin /opt/baxter/wordpress-plugin
+COPY packages/social-plugin /opt/baxter/social-plugin
 
 RUN pip install --no-cache-dir \
       /opt/baxter/call-baxter \
       /opt/baxter/tg-agent-cli \
-      /opt/baxter/wordpress-plugin
+      /opt/baxter/wordpress-plugin \
+      /opt/baxter/social-plugin
 
 # Install the daemon entrypoint and a convenience `cb` wrapper after pip so the
 # wrapper remains the authoritative /usr/local/bin/cb executable.

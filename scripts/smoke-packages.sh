@@ -28,8 +28,9 @@ rm -rf "$VENV"
 CALL_WHEELS=("$ROOT"/packages/call-baxter/dist/call_baxter-"$VERSION"-*.whl)
 TG_WHEELS=("$ROOT"/packages/tg-agent-cli/dist/tg_agent_cli-"$VERSION"-*.whl)
 WP_WHEELS=("$ROOT"/packages/wordpress-plugin/dist/cb_wordpress_plugin-"$VERSION"-*.whl)
+SOCIAL_WHEELS=("$ROOT"/packages/social-plugin/dist/cb_social_plugin-"$VERSION"-*.whl)
 
-for wheel in "${CALL_WHEELS[@]}" "${TG_WHEELS[@]}" "${WP_WHEELS[@]}"; do
+for wheel in "${CALL_WHEELS[@]}" "${TG_WHEELS[@]}" "${WP_WHEELS[@]}" "${SOCIAL_WHEELS[@]}"; do
   if [[ ! -f "$wheel" ]]; then
     echo "package smoke failed: missing release wheel $wheel" >&2
     exit 1
@@ -40,7 +41,8 @@ uv venv --python "${PYTHON:-python3}" "$VENV" >/dev/null
 uv pip install --python "$VENV/bin/python" \
   "${CALL_WHEELS[@]}" \
   "${TG_WHEELS[@]}" \
-  "${WP_WHEELS[@]}" >/dev/null
+  "${WP_WHEELS[@]}" \
+  "${SOCIAL_WHEELS[@]}" >/dev/null
 uv pip check --python "$VENV/bin/python"
 
 "$VENV/bin/call-baxter" --help >/dev/null
@@ -56,14 +58,19 @@ from importlib.metadata import entry_points, version
 import sys
 
 expected = sys.argv[1]
-for distribution in ("call-baxter", "tg-agent-cli", "cb-wordpress-plugin"):
+for distribution in (
+    "call-baxter",
+    "tg-agent-cli",
+    "cb-wordpress-plugin",
+    "cb-social-plugin",
+):
     actual = version(distribution)
     if actual != expected:
         raise SystemExit(
             f"package smoke failed: {distribution} expected {expected}, found {actual}"
         )
 
-for module in ("call_baxter", "tg_agent_cli", "cb_wordpress_plugin"):
+for module in ("call_baxter", "tg_agent_cli", "cb_wordpress_plugin", "cb_social_plugin"):
     import_module(module)
 
 wordpress = [
@@ -71,6 +78,14 @@ wordpress = [
 ]
 if len(wordpress) != 1 or not callable(wordpress[0].load()):
     raise SystemExit("package smoke failed: WordPress plugin entry point is unavailable")
+
+social_plugins = {
+    name: [item for item in entry_points(group="call_baxter.plugins") if item.name == name]
+    for name in ("bluesky", "mastodon", "x")
+}
+for name, items in social_plugins.items():
+    if len(items) != 1 or not callable(items[0].load()):
+        raise SystemExit(f"package smoke failed: {name} plugin entry point is unavailable")
 PY
 
 echo "installed package smoke passed for v$VERSION"

@@ -1,0 +1,48 @@
+[build-system]
+requires = ["hatchling>=1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cb-social-plugin"
+version = "0.8.0"
+description = "Call Baxter social publishing plugins for Bluesky, Mastodon, and X"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "cbadger" }]
+dependencies = [
+  "call-baxter>=0.8.0",
+  "tg-agent-cli>=0.8.0",
+  "httpx>=0.27.0",
+]
+
+[tool.uv.sources]
+call-baxter = { path = "../call-baxter", editable = true }
+tg-agent-cli = { path = "../tg-agent-cli", editable = true }
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3.0",
+  "pytest-cov>=7.1.0",
+  "ruff>=0.11.0",
+  "mypy>=1.15.0",
+]
+
+[project.entry-points."call_baxter.plugins"]
+bluesky = "cb_social_plugin.bluesky:register"
+mastodon = "cb_social_plugin.mastodon:register"
+x = "cb_social_plugin.x_plugin:register"
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "../call-baxter/src", "../tg-agent-cli/src"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.mypy]
+python_version = "3.11"
+strict = false
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unreachable = true
