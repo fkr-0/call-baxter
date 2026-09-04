@@ -83,3 +83,27 @@ plugins:
 ```
 
 When discovery is enabled, this package contributes the `wordpress` entry in `call_baxter.plugins`.
+
+## Operator helper CLI
+
+The package installs `cb-wp`, a small WordPress REST helper that reuses the same environment
+variables as the Docker deployment. Prefer environment variables so the application password
+does not appear in shell history or the process list:
+
+```bash
+export WP_BASE_URL=https://example.com
+export WP_USERNAME=wp-bot
+export WP_APP_PASSWORD='xxxx xxxx xxxx xxxx xxxx xxxx'
+
+# Verify that the application password authenticates successfully.
+cb-wp verify
+
+# Enumerate category term IDs and names for category_ids_by_hashtag / WP_CATEGORIES.
+cb-wp categories
+# 1 : Uncategorized
+# 12 : News
+```
+
+`cb-wp verify` calls the authenticated `wp/v2/users/me?context=edit` endpoint. The helper never
+prints the configured application password. `cb-wp categories` walks category results in
+deterministic integer-ID order and prints exactly `<int> : <string>` per line.

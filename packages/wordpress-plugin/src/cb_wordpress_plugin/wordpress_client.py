@@ -215,6 +215,41 @@ class WordPressClient:
         )
         return [WPTermResponse.model_validate(item) for item in body]
 
+    def get_current_user(self) -> dict[str, Any]:
+        """Return the authenticated WordPress user, proving the configured credentials work."""
+        body = self._request_json(
+            "GET",
+            "wp/v2/users/me",
+            headers=self._auth_header(),
+            params={"context": "edit"},
+            timeout=15.0,
+        )
+        if not isinstance(body, dict):
+            raise TypeError(
+                f"WordPress current-user lookup expected object, got {type(body).__name__}"
+            )
+        return body
+
+    def list_categories(self, *, offset: int = 0, per_page: int = 100) -> list[WPTermResponse]:
+        """List a deterministic slice of categories ordered by integer term id."""
+        body = self._request_json(
+            "GET",
+            "wp/v2/categories",
+            headers=self._auth_header(),
+            params={
+                "per_page": per_page,
+                "offset": offset,
+                "orderby": "id",
+                "order": "asc",
+            },
+            timeout=15.0,
+        )
+        if not isinstance(body, list):
+            raise TypeError(
+                f"WordPress category lookup expected list, got {type(body).__name__}"
+            )
+        return [WPTermResponse.model_validate(item) for item in body]
+
     def create_tag(self, *, name: str, slug: str) -> WPTermResponse:
         headers = {**self._auth_header(), "Content-Type": "application/json"}
         body = self._request_json(

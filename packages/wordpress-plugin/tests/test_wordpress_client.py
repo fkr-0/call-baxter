@@ -166,3 +166,45 @@ def test_list_posts_by_slug_includes_private_statuses_and_edit_context() -> None
     posts = client.list_posts_by_slug('tg-message-1-cb-deadbeef')
 
     assert [post.id for post in posts] == [704]
+
+
+def test_current_user_and_category_helpers_use_authenticated_rest_endpoints() -> None:
+    seen: list[tuple[str, str, dict[str, str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, dict(request.url.params)))
+        assert request.headers['authorization'].startswith('Basic ')
+        if request.url.path == '/wp-json/wp/v2/users/me':
+            return httpx.Response(
+                200,
+                headers={'content-type': 'application/json'},
+                json={'id': 7, 'name': 'WP Bot', 'slug': 'wp-bot'},
+            )
+        if request.url.path == '/wp-json/wp/v2/categories':
+            return httpx.Response(
+                200,
+                headers={'content-type': 'application/json'},
+                json=[
+                    {'id': 1, 'name': 'Uncategorized', 'slug': 'uncategorized'},
+                    {'id': 12, 'name': 'News', 'slug': 'news'},
+                ],
+            )
+        raise AssertionError(f'unexpected request {request.method} {request.url}')
+
+    client = WordPressClient(
+        base_url='https://wp.local',
+        username='bot',
+        app_password='pass',
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert client.get_current_user()['id'] == 7
+    assert [term.id for term in client.list_categories(offset=100, per_page=50)] == [1, 12]
+    assert seen == [
+        ('GET', '/wp-json/wp/v2/users/me', {'context': 'edit'}),
+        (
+            'GET',
+            '/wp-json/wp/v2/categories',
+            {'per_page': '50', 'offset': '100', 'orderby': 'id', 'order': 'asc'},
+        ),
+    ]
