@@ -137,53 +137,7 @@ def test_x_native_edit_policy_edits_in_place(tmp_path) -> None:
     assert calls == [("POST", "/2/tweets"), ("POST", "/2/tweets")]
 
 
-<<<<<<< HEAD
-def test_x_mirror_can_ignore_edits(tmp_path) -> None:
-    calls: list[tuple[str, str]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls.append((request.method, request.url.path))
-        return httpx.Response(201, json={"data": {"id": "88"}})
-
-    registry = Registry()
-    register(
-        registry,
-        {
-            "access_token": "x-token",
-            "http_transport": httpx.MockTransport(handler),
-            "state_db_path": str(tmp_path / "social.db"),
-            "edit_policy": "ignore",
-        },
-    )
-    base = {"message_id": 2, "date": 10, "chat": {"id": 1}}
-    registry.action_executors["x.mirror_telegram_message"](
-        ActionInvocation(
-            kind="x.mirror_telegram_message",
-            args={"update": {"update_id": 1, "message": {**base, "text": "first"}}},
-        ),
-        object(),
-    )
-    ignored = registry.action_executors["x.mirror_telegram_message"](
-        ActionInvocation(
-            kind="x.mirror_telegram_message",
-            args={
-                "update": {
-                    "update_id": 2,
-                    "edited_message": {**base, "edit_date": 11, "text": "second"},
-                }
-            },
-        ),
-        object(),
-    )
-    assert ignored.code == "x.skipped"
-    assert ignored.outputs["reason"] == "edit_unsupported"
-    assert calls == [("POST", "/2/tweets")]
-
-
-def test_x_replace_edit_deletes_then_reposts(tmp_path) -> None:
-=======
 def test_x_replace_edit_policy_deletes_then_reposts(tmp_path) -> None:
->>>>>>> 8129ea4 (feat(social): harden publishing plugin integration)
     calls: list[tuple[str, str]] = []
     ids = iter(["88", "89"])
 
@@ -225,9 +179,6 @@ def test_x_replace_edit_policy_deletes_then_reposts(tmp_path) -> None:
     )
     assert replaced.code == "x.post.replaced"
     assert replaced.outputs["remote_id"] == "89"
-<<<<<<< HEAD
-    assert calls == [("POST", "/2/tweets"), ("DELETE", "/2/tweets/88"), ("POST", "/2/tweets")]
-=======
     assert replaced.outputs["replaced_remote_id"] == "88"
     assert calls == [("POST", "/2/tweets"), ("DELETE", "/2/tweets/88"), ("POST", "/2/tweets")]
 
@@ -464,4 +415,3 @@ def test_x_rate_limit_error_is_not_swallowed() -> None:
 
     assert excinfo.value.response.status_code == 429
     assert excinfo.value.response.headers["Retry-After"] == "60"
->>>>>>> 8129ea4 (feat(social): harden publishing plugin integration)
