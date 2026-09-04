@@ -60,7 +60,7 @@ plugins:
       output_path: assets/call-baxter-documentation.pdf
       author: Call Baxter contributors
       cover_title: Call Baxter
-      cover_subtitle: Runtime, Telegram tooling, and WordPress bridge
+      cover_subtitle: Event runtime, interface plugins, and deployment
       toc_title: Contents
       toc_level: 3
       ordered_chapter_level: 2
@@ -113,39 +113,48 @@ extra:
 
 nav:
   - Home: index.md
-  - Deploy:
-      - Overview: deploy/overview.md
-      - Telegram to WordPress with Docker: deploy/docker-telegram-wordpress.md
-  - call-baxter:
-      - Overview: call-baxter/overview.md
-      - Architecture: call-baxter/architecture.md
+  - Architecture: architecture.md
+  - Core:
+      - Runtime overview: call-baxter/overview.md
+      - Runtime internals: call-baxter/architecture.md
+      - Arbitrary actions and replay safety: call-baxter/arbitrary-actions.md
       - CLI: call-baxter/cli.md
       - Daemon API: call-baxter/daemon-api.md
-      - Operational TODO Validation: call-baxter/operational-todo-validation.md
       - Plugin System: call-baxter/plugin-system.md
-      - Sonic Byte Plugin: call-baxter/sonic-byte-plugin.md
       - Schema: call-baxter/schema.md
-      - Telegram Plugin: call-baxter/telegram-plugin.md
-      - TG Interop: call-baxter/tg-interop.md
-      - Replace TGEX: call-baxter/tgex-migration.md
-      - Deployment: call-baxter/deployment.md
-  - tg-agent-cli:
-      - Overview: tg-agent-cli/overview.md
-      - Architecture: tg-agent-cli/architecture.md
-      - CLI: tg-agent-cli/cli.md
-      - Daemon API: tg-agent-cli/daemon-api.md
-      - Schema: tg-agent-cli/schema.md
-      - call-baxter Integration: tg-agent-cli/call-baxter-integration.md
-  - cb-wordpress-plugin:
-      - Overview: cb-wordpress-plugin/overview.md
-      - Architecture: cb-wordpress-plugin/architecture.md
-      - call-baxter Integration: cb-wordpress-plugin/call-baxter-integration.md
-      - E2E Tutorial: cb-wordpress-plugin/e2e-telegram-webhook-to-wordpress.md
-  - cb-social-plugin:
-      - Overview: cb-social-plugin/overview.md
-      - Bluesky: cb-social-plugin/bluesky.md
-      - Mastodon: cb-social-plugin/mastodon.md
-      - X: cb-social-plugin/x.md
-      - call-baxter Integration: cb-social-plugin/call-baxter-integration.md
+      - Operational TODO validation: call-baxter/operational-todo-validation.md
+  - Interface plugins:
+      - Telegram:
+          - Runtime plugin: call-baxter/telegram-plugin.md
+          - Runtime ↔ projection interop: call-baxter/tg-interop.md
+          - Projection/index overview: tg-agent-cli/overview.md
+          - Projection architecture: tg-agent-cli/architecture.md
+          - Projection CLI: tg-agent-cli/cli.md
+          - Projection daemon API: tg-agent-cli/daemon-api.md
+          - Projection schema: tg-agent-cli/schema.md
+          - Call Baxter integration: tg-agent-cli/call-baxter-integration.md
+      - WordPress:
+          - Overview: cb-wordpress-plugin/overview.md
+          - Architecture: cb-wordpress-plugin/architecture.md
+          - Call Baxter integration: cb-wordpress-plugin/call-baxter-integration.md
+          - E2E tutorial: cb-wordpress-plugin/e2e-telegram-webhook-to-wordpress.md
+      - Social publishing:
+          - Overview: cb-social-plugin/overview.md
+          - Architecture: cb-social-plugin/architecture.md
+          - Call Baxter integration: cb-social-plugin/call-baxter-integration.md
+          - Bluesky: cb-social-plugin/bluesky.md
+          - Mastodon: cb-social-plugin/mastodon.md
+          - X: cb-social-plugin/x.md
+          - Recipes: cb-social-plugin/recipes.md
+      - Built-in interfaces:
+          - Catalog: call-baxter/built-in-plugins.md
+          - Sonic Byte: call-baxter/sonic-byte-plugin.md
+  - Deployment:
+      - Overview: deploy/overview.md
+      - Telegram to WordPress with Docker: deploy/docker-telegram-wordpress.md
+      - Core runtime deployment: call-baxter/deployment.md
+      - TGEX replacement/cutover: call-baxter/tgex-migration.md
+  - Examples & recipes:
+      - Signal → action recipes: recipes/signal-action.md
   - Contributing:
       - Building documentation: building-documentation.md

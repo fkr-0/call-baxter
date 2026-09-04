@@ -1,76 +1,50 @@
-# Bluesky plugin
-
-The `bluesky` entry point publishes through the AT Protocol PDS APIs and exposes both low-level
-post/blob actions and the shared Telegram mirror workflow.
+# Bluesky provider
 
 ## Configuration
 
-Use either an already-issued access token plus repository DID, or an account identifier and an
-app password. `service_url` defaults to `https://bsky.social`; set it to the account's PDS when the
-account is hosted elsewhere.
+Use either an existing access token and repository DID, or an identifier/app-password pair:
 
 ```yaml
-plugins:
-  - module: cb_social_plugin.bluesky
-    config:
-      identifier: "publisher.example"
-      app_password: "${BLUESKY_APP_PASSWORD}"
-      service_url: "https://bsky.social"
-      state_db_path: "/srv/data/social-publications.db"
-      media_group_wait_seconds: 2
+- module: cb_social_plugin.bluesky
+  config:
+    identifier: "publisher.example"
+    app_password: "${BLUESKY_APP_PASSWORD}"
+    state_db_path: "/srv/data/social-publications.db"
+    media_group_wait_seconds: 2
 ```
 
-For long-running deployments, keep credentials in the normal Call Baxter environment/secret
-boundary. Do not put app passwords or access tokens in committed rule files.
+Equivalent direct credentials are `access_token` + `repo`. `service_url` defaults to
+`https://bsky.social`.
 
-## Actions
+## Actions and API contracts
 
-| Action | Purpose |
+| Action | Remote operation |
 | --- | --- |
-| `bluesky.create_post` | Create an `app.bsky.feed.post` record. |
-| `bluesky.update_post` | Upsert a post at a known record key with `putRecord`. |
-| `bluesky.delete_post` | Delete a post record by record key. |
-| `bluesky.upload_blob` | Upload raw bytes to the authenticated PDS. |
-| `bluesky.mirror_telegram_message` | Mirror one Telegram message/update. |
-| `bluesky.flush_due_media_groups` | Publish staged Telegram albums that are due. |
+| `bluesky.create_post` | `com.atproto.repo.createRecord` |
+| `bluesky.update_post` | `com.atproto.repo.putRecord` |
+| `bluesky.delete_post` | `com.atproto.repo.deleteRecord` |
+| `bluesky.upload_blob` | `com.atproto.repo.uploadBlob` |
+| `bluesky.mirror_telegram_message` | deterministic `putRecord` mirror |
 
-`bluesky.create_post` accepts `text` plus optional `created_at`, `langs`, `embed`, and `rkey`.
-`bluesky.update_post` requires `rkey` and `text` and accepts the same record fields.
+For app-password authentication the plugin first calls `com.atproto.server.createSession` and uses
+the returned DID as the repository.
 
-## Telegram mirroring
+## Mirror behavior
 
-The mirror derives a deterministic record key from the Telegram source key and writes with
-`com.atproto.repo.putRecord`. A Telegram edit therefore targets the same remote record rather than
-creating another post. When `state_db_path` is configured, Call Baxter also records the source
-version, remote URI/CID/rkey, and creation timestamp so stale or duplicate Telegram events can be
-suppressed locally.
+The mirror derives a deterministic AT Protocol record key from the Telegram publication key. Both
+initial publication and later edits use `putRecord`, so a retry targets the same record instead of
+creating a new one. The original source creation time is retained across edits.
 
-```yaml
-actions:
-  - kind: bluesky.mirror_telegram_message
-    args:
-      update: "{{ event.attrs.raw_update }}"
-      required_hashtag: "#social"
-```
+HTTP links become Bluesky facets. Facet offsets are calculated in UTF-8 **bytes**, not Python
+character indexes, so text before a URL may safely contain non-ASCII characters.
 
-URLs in mirrored text receive link facets with UTF-8 byte offsets. The original Telegram creation
-time is retained when an edit updates the record.
+Up to four downloaded images are embedded. The mirror currently enforces a 1,000,000-byte limit per
+image before upload; with `media_required: true`, an oversized image fails the action instead of
+being omitted.
 
-## Images
+## Limitations
 
-The alpha mirror supports Telegram photos and image documents. It embeds at most four images and
-rejects individual images larger than 1,000,000 bytes before upload, matching the Bluesky image
-embed limit. `media_required: true` makes a missing/failed image fatal; otherwise omissions are
-returned in `media_errors`.
-
-Video, animation, alt-text extraction, mentions, replies, quotes, and external-card generation are
-not synthesized by this first mirror slice.
-
-## Idempotency and failure boundary
-
-The deterministic record key gives the mirror a stable remote target even if local publication
-state is lost. Native create/delete/blob actions remain classified as external mutations and are
-not considered generally replay-safe by Call Baxter.
-
-Use `dry_run: true` to inspect the Telegram publication key, text, media count, and edit detection
-without authenticating to or mutating Bluesky.
+- The shared mirror path handles images, not video/GIF uploads.
+- The provider-level deterministic record key improves retry behavior, but generic Call Baxter
+  action replay remains fail-closed until complete idempotency/authorization evidence is recorded.
+- HTTP/provider errors, including rate limiting, propagate as action failures.

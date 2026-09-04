@@ -1,5 +1,16 @@
 # call-baxter monorepo
 
+Call Baxter is a generic event-driven callback/runtime scaffold organized around four primitives:
+
+```text
+Signal (EventEnvelope) -> Rule (RuleSpec) -> Action (ActionInvocation)
+        ^
+        `-- Schedule (ScheduleSpec) runs a poller that publishes signals
+```
+
+Telegram is one interface plugin among several. The same runtime can connect HTTP, MQTT, CalDAV,
+Docker, files, WordPress, Bluesky, Mastodon, X, and other plugin-defined sources/sinks.
+
 Monorepo layout:
 
 - `packages/call-baxter`:
@@ -13,8 +24,8 @@ Monorepo layout:
   - WordPress bridge plugin for mirroring Telegram events into WordPress posts
   - idempotent media upload, hashtag routing, and gallery support
 - `packages/social-plugin`:
-  - Bluesky, Mastodon, and X publishing plugins
-  - native provider actions plus durable Telegram mirror/album-flush actions
+  - Bluesky, Mastodon, and X action-sink plugins
+  - shared Telegram mirror contract, durable source mappings, and media-group staging
 - `infra`:
   - Docker/Compose and Caddy deployment assets
 - `rules.d`:
@@ -25,13 +36,21 @@ Monorepo layout:
 ## Runtime split
 
 ```text
-Telegram webhook or poll
-  -> call-baxter telegram plugin
-  -> persist into tg-agent-cli projection db
-  -> emit telegram.* events
-  -> call-baxter rules/actions
-  -> tg-agent-cli operates directly on tg.db for browse/operator commands
+signal source / ingress / scheduled poller
+  -> normalize EventEnvelope
+  -> match RuleSpec
+  -> execute ActionInvocation(s)
+  -> interface plugin performs local/remote effect
+
+Telegram-specific branch:
+  Telegram webhook or poll
+    -> call-baxter telegram plugin
+    -> persist into tg-agent-cli projection db
+    -> emit telegram.* signals into the same generic rule engine
 ```
+
+The documentation starts with the **Architecture** page, then separates core runtime behavior,
+interface plugins, deployment, and concrete signal→action recipes.
 
 ## Quickstart from monorepo root
 

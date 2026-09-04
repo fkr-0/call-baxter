@@ -2,12 +2,29 @@
 
 ## Runtime model
 
+Call Baxter is a generic event-driven callback runtime. Its core path is **signal → rule → action**;
+Telegram is one plugin on that path, not a privileged runtime mode or the definition of the
+application.
+
 The runtime is built around four primitives:
 
-- `EventEnvelope`: the normalized fact published into the runtime
-- `RuleSpec`: declarative match + actions loaded from YAML
-- `ActionInvocation`: a structured action request with optional `on_success` / `on_error` follow-ups
-- `ScheduleSpec`: a persisted poller schedule
+- `EventEnvelope` (**signal**): the normalized fact published into the runtime
+- `RuleSpec` (**rule**): declarative match + actions loaded from YAML
+- `ActionInvocation` (**action**): a structured action request with optional `on_success` / `on_error` follow-ups
+- `ScheduleSpec` (**schedule**): a persisted poller schedule whose poller emits ordinary signals
+
+```text
+ingress / poller / producer
+          |
+          v
+     EventEnvelope
+          |
+          v
+       RuleSpec
+          |
+          v
+  ActionInvocation
+```
 
 ## Functional division
 
@@ -42,11 +59,17 @@ The runtime validates both before persisting or executing work. This provides a 
 
 ## Plugins
 
-Plugins are discovered from an explicit list in the YAML config using `importlib.import_module(...)` and a `register(registry)` function.
-
-This start version intentionally avoids depending on entry-point discovery, but leaves room for it later.
+Configured plugins are loaded from the explicit YAML list using `importlib.import_module(...)` and a
+callable `register(registry)` or `register(registry, config)` function. The loader can also opt into
+Python entry-point discovery for `call_baxter.plugins` (or another configured group); discovered
+entry-point callables are registered without a plugin-specific config object.
 
 Configured plugin modules must expose a callable `register()` function. Event kinds, action kinds, ingress names, and poller names are unique runtime contracts; a second registration now rejects startup or reload rather than silently replacing the first implementation.
+
+An action executor may perform arbitrary Python side effects, so registry presence alone is not a
+replay-safety claim. Every action receives an execution contract and the policy read service uses
+durable provenance to classify replay eligibility. See
+[Arbitrary actions and replay safety](arbitrary-actions.md).
 
 ## Deterministic rule policy
 

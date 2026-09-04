@@ -6,19 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Hardened the social-plugin validation surface with installed entry-point signature checks,
+  duplicate/stale-source guards, media-only and real media-group flush coverage, and explicit
+  provider rate-limit/error propagation tests. Root verification builds, installs, smokes, and
+  coverage-checks the social distribution alongside the other coordinated `0.7.8` packages.
+- Added narrow WordPress response-shape tests to keep the existing coverage ratchet green after the
+  current WordPress client/tooling changes.
+
+### Documentation
+
+- Reorganized the documentation around Call Baxter's generic signal → rule → action architecture,
+  separating core runtime concepts, interface plugins, deployment, and recipes instead of treating
+  package boundaries or Telegram as the primary mental model.
+- Documented arbitrary/custom action execution contracts, replay-eligibility evidence,
+  idempotency/authorization boundaries, recursive `on_success`/`on_error` failure propagation, and
+  plugin-author guidance for `expects`/`yields` plus replay safety.
+- Expanded `cb-social-plugin` documentation with its shared mirror/state/media architecture,
+  provider-specific Bluesky/Mastodon/X API contracts and limitations, and practical all-provider,
+  hashtag, media-group, edit, and required-media rule examples.
+
 ## [0.8.0] - 2026-09-04
 
 ### Added
 
 - Added the `cb-social-plugin` distribution with separate `bluesky`, `mastodon`, and `x`
-  Call Baxter plugin entry points. Each provider exposes native create/delete/media actions plus a
-  Telegram `mirror_telegram_message` action and due-media-group flush action sharing durable source
+  Call Baxter plugin entry points. Providers expose native create/update/delete/media actions where
+  supported plus a Telegram `mirror_telegram_message` action and due-media-group flush action sharing durable source
   mappings, hashtag filtering, dry-run behavior, and Telegram image acquisition with the WordPress
   bridge convention.
 - Bluesky mirrors use deterministic AT Protocol record keys and `putRecord` upserts, Mastodon
-  mirrors use deterministic create idempotency keys plus native status edits, and X mirrors use the
-  current v2 edit contract with `edit_options.previous_post_id` while retaining explicit `ignore`
-  and non-atomic `replace` policies.
+  mirrors use deterministic create idempotency keys plus native status edits, and X keeps its
+  existing `ignore` edit default and `replace` compatibility while adding opt-in native
+  `edit_options.previous_post_id` edits. With persistent mirror state, X uses durable in-flight
+  receipts plus fail-closed timeline reconciliation to avoid blindly duplicating an ambiguous
+  create/edit commit; stateless compatibility retains the documented crash-window limitation.
 
 ### Documentation
 

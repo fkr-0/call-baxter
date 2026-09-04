@@ -1,77 +1,72 @@
-# X plugin
-
-The `x` entry point publishes through the current X API v2 post and media endpoints. It exposes
-native create/edit/delete/image-upload actions and the shared Telegram mirror workflow.
+# X provider
 
 ## Configuration
 
-Use a **user-context** access token authorized to create and manage posts for the target account.
-`base_url` defaults to `https://api.x.com`.
-
 ```yaml
-plugins:
-  - module: cb_social_plugin.x_plugin
-    config:
-      access_token: "${X_ACCESS_TOKEN}"
-      state_db_path: "/srv/data/social-publications.db"
-      edit_policy: "native"
-      media_group_wait_seconds: 2
+- module: cb_social_plugin.x_plugin
+  config:
+    access_token: "${X_ACCESS_TOKEN}"
+    state_db_path: "/srv/data/social-publications.db"
+    edit_policy: "ignore"
 ```
 
-Keep OAuth credentials outside committed configuration. App-only bearer tokens are not a
-substitute for the user authorization required by post mutations.
+`access_token` is required. `base_url` defaults to `https://api.x.com`. Persistent
+`state_db_path` is strongly recommended for mirroring because it enables durable mappings and the
+ambiguous-commit recovery protocol; stateless operation remains accepted for compatibility.
 
-## Actions
+## Actions and API contracts
 
-| Action | Purpose |
+| Action | Remote operation |
 | --- | --- |
-| `x.create_post` | Create a post with `POST /2/tweets`. |
-| `x.update_post` | Create the next eligible edit version using `edit_options.previous_post_id`. |
-| `x.delete_post` | Delete an authored post with `DELETE /2/tweets/:id`. |
-| `x.upload_media` | Upload an image with `POST /2/media/upload`. |
-| `x.mirror_telegram_message` | Mirror one Telegram message/update. |
-| `x.flush_due_media_groups` | Publish staged Telegram albums that are due. |
+| `x.create_post` | `POST /2/tweets` |
+| `x.update_post` | `POST /2/tweets` with `edit_options.previous_post_id` |
+| `x.delete_post` | `DELETE /2/tweets/{id}` |
+| `x.upload_media` | `POST /2/media/upload` with `tweet_image` category |
+| `x.mirror_telegram_message` | mirror Telegram messages using compatibility, native-edit, or replace policy |
 
-`x.update_post` requires `previous_post_id` and replacement `text`, with optional `media_ids`.
-X returns a new post ID for a successful edit; Call Baxter stores that ID as the new current remote
-mapping.
+## Edit policy
 
-## Telegram edit policy
+X's current v2 create endpoint also edits an existing Post when `edit_options.previous_post_id` is
+provided. Each successful edit receives a new Post ID while remaining in the same edit history. X
+remains authoritative for edit eligibility, windows, and remaining-edit limits.
 
-`edit_policy` controls what happens when a Telegram edit reaches an already-mapped X post:
+- `edit_policy: ignore` (default) leaves the remote post unchanged. The newer Telegram source version is
+  stored locally so the same edit is not retried indefinitely.
+- `edit_policy: native` submits a native edit against the mapped Post ID and advances the mapping to
+  the newly returned Post ID.
+- `edit_policy: replace` preserves the previous delete-then-create behavior for compatibility. It is
+  non-atomic: if deletion succeeds and creation fails, the old Post is already gone.
 
-- `native` (default) sends `edit_options.previous_post_id` and advances the local mapping to the
-  new post ID returned by X.
-- `ignore` leaves the remote post unchanged but records the newer Telegram source version, so the
-  same edit is not retried forever.
-- `replace` deletes the mapped post and creates a new one. This is non-atomic and is intended only
-  as an explicit fallback strategy.
+For new edit-propagation rules, prefer `native` over `replace`.
 
-X decides whether a post remains edit-eligible. The platform documents bounded edit eligibility
-and post types that cannot be edited, so a `native` edit can be rejected even though the endpoint
-itself is supported. Call Baxter surfaces that HTTP failure rather than silently switching to a
-destructive replacement policy.
+## Create idempotency and crash recovery
 
-```yaml
-actions:
-  - kind: x.mirror_telegram_message
-    args:
-      update: "{{ event.attrs.raw_update }}"
-      required_hashtag: "#social"
-```
+X does not document a create-idempotency key for `POST /2/tweets`, so the mirror cannot atomically
+commit both the remote Post and the local source mapping. When `state_db_path` is configured, it uses
+`social_publish_attempts` as a write-ahead protocol:
 
-## Images
+1. persist an attempt containing source version, payload fingerprint, expected text, and previous
+   Post ID for an edit;
+2. issue one X create/edit request;
+3. persist the returned Post ID as a durable receipt;
+4. promote the result into the normal publication mapping, which clears the completed attempt.
 
-The alpha mirror uploads at most four Telegram photos/image documents, using the `tweet_image`
-media category, and references their media IDs in the post request. Video and animated-GIF media
-need the chunked upload/processing flow and are deliberately not emulated in this first slice.
+If the process fails after step 3, the retry recovers the durable receipt without another mutation.
+If the request itself ends ambiguously before a Post ID is durable, the retry queries the
+authenticated user's recent timeline and adopts the result only when exactly one candidate matches
+the expected text; edits additionally require the previous mapped Post ID in edit history. Otherwise
+the plugin raises `XMirrorRecoveryRequired` and refuses another POST.
 
-## Idempotency and failure boundary
+This recovery path means X mirroring credentials need permission to read the authenticated user and
+recent posts in addition to publishing. An unresolved attempt should remain in the state DB until it
+can be reconciled or an operator independently proves X did not commit the mutation.
 
-Unlike the Bluesky deterministic-record target and Mastodon's create idempotency header, this X
-plugin has no durable remote create-idempotency key. A crash after X accepts a create but before
-the local mapping commits can therefore duplicate a source on retry. Use `state_db_path` and
-monitor failed publications closely.
+Without `state_db_path`, Call Baxter preserves the previous stateless mirror behavior. There is no
+durable publication mapping or attempt receipt in that mode, so a process failure after X accepted a
+create but before local completion can still lead to a duplicate on a later delivery.
 
-`replace` is also non-atomic: if deletion succeeds and the subsequent create fails, Call Baxter
-cannot restore the old post.
+## Limitations
+
+The shared mirror path handles images only. HTTP/provider errors and rate-limit responses propagate
+as action failures. Native edit eligibility remains subject to X account/product/API rules and the
+provider's current edit window/remaining-edit controls.
