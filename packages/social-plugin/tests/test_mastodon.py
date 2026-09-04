@@ -3,6 +3,7 @@ from __future__ import annotations
 from urllib.parse import parse_qs
 
 import httpx
+import pytest
 from call_baxter.models import ActionInvocation
 from call_baxter.registry import Registry
 
@@ -95,3 +96,27 @@ def test_mastodon_native_create_encodes_media_ids() -> None:
         object(),
     )
     assert result.outputs["post_id"] == "9"
+
+
+def test_mastodon_rate_limit_error_is_not_swallowed() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, headers={"Retry-After": "15"}, json={"error": "slow down"})
+
+    registry = Registry()
+    register(
+        registry,
+        {
+            "base_url": "https://m",
+            "access_token": "t",
+            "http_transport": httpx.MockTransport(handler),
+        },
+    )
+
+    with pytest.raises(httpx.HTTPStatusError) as excinfo:
+        registry.action_executors["mastodon.create_post"](
+            ActionInvocation(kind="mastodon.create_post", args={"text": "rate limited"}),
+            object(),
+        )
+
+    assert excinfo.value.response.status_code == 429
+    assert excinfo.value.response.headers["Retry-After"] == "15"

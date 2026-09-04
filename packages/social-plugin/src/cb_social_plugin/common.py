@@ -68,6 +68,19 @@ class PublicationMapping:
 
 
 @dataclass(frozen=True)
+class PublicationAttempt:
+    provider: str
+    source_key: str
+    source_version: int
+    fingerprint: str
+    expected_text: str
+    previous_remote_id: str | None
+    remote_id: str | None
+    remote_uri: str | None
+    started_at: float
+
+
+@dataclass(frozen=True)
 class PublishOutcome:
     code: str
     remote_id: str
@@ -122,6 +135,23 @@ class SocialMirrorStateStore:
                     metadata_json TEXT NOT NULL,
                     updated_at REAL NOT NULL,
                     PRIMARY KEY (provider, source_key)
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS social_publish_attempts (
+                    provider TEXT NOT NULL,
+                    source_key TEXT NOT NULL,
+                    source_version INTEGER NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    expected_text TEXT NOT NULL,
+                    previous_remote_id TEXT,
+                    remote_id TEXT,
+                    remote_uri TEXT,
+                    started_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY (provider, source_key, source_version)
                 )
                 """
             )
@@ -192,6 +222,106 @@ class SocialMirrorStateStore:
                     json.dumps(metadata, sort_keys=True, separators=(",", ":")),
                     time.time(),
                 ),
+            )
+            conn.execute(
+                "DELETE FROM social_publish_attempts "
+                "WHERE provider = ? AND source_key = ? AND source_version <= ?",
+                (provider, source_key, source_version),
+            )
+
+    def get_attempt(
+        self, provider: str, source_key: str, source_version: int
+    ) -> PublicationAttempt | None:
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM social_publish_attempts "
+                "WHERE provider = ? AND source_key = ? AND source_version = ?",
+                (provider, source_key, source_version),
+            ).fetchone()
+        return _publication_attempt_from_row(row) if row is not None else None
+
+    def begin_attempt(
+        self,
+        provider: str,
+        source_key: str,
+        source_version: int,
+        *,
+        fingerprint: str,
+        expected_text: str,
+        previous_remote_id: str | None,
+        started_at: float | None = None,
+    ) -> tuple[PublicationAttempt, bool]:
+        now = time.time() if started_at is None else float(started_at)
+        with self._connection() as conn:
+            cursor = conn.execute(
+                """
+                INSERT OR IGNORE INTO social_publish_attempts (
+                    provider, source_key, source_version, fingerprint, expected_text,
+                    previous_remote_id, remote_id, remote_uri, started_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+                """,
+                (
+                    provider,
+                    source_key,
+                    source_version,
+                    fingerprint,
+                    expected_text,
+                    previous_remote_id,
+                    now,
+                    now,
+                ),
+            )
+            created = cursor.rowcount == 1
+            row = conn.execute(
+                "SELECT * FROM social_publish_attempts "
+                "WHERE provider = ? AND source_key = ? AND source_version = ?",
+                (provider, source_key, source_version),
+            ).fetchone()
+        if row is None:
+            raise RuntimeError("failed to persist social publication attempt")
+        attempt = _publication_attempt_from_row(row)
+        if attempt.fingerprint != fingerprint:
+            raise ValueError(
+                "publication attempt fingerprint changed for the same provider/source/version"
+            )
+        return attempt, created
+
+    def record_attempt_remote(
+        self,
+        provider: str,
+        source_key: str,
+        source_version: int,
+        *,
+        remote_id: str,
+        remote_uri: str | None,
+    ) -> None:
+        with self._connection() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE social_publish_attempts
+                SET remote_id = ?, remote_uri = ?, updated_at = ?
+                WHERE provider = ? AND source_key = ? AND source_version = ?
+                """,
+                (
+                    remote_id,
+                    remote_uri,
+                    time.time(),
+                    provider,
+                    source_key,
+                    source_version,
+                ),
+            )
+        if cursor.rowcount != 1:
+            raise KeyError(
+                f"unknown publication attempt: {provider}/{source_key}/{source_version}"
+            )
+
+    def delete_attempt(self, provider: str, source_key: str, source_version: int) -> None:
+        with self._connection() as conn:
+            conn.execute(
+                "DELETE FROM social_publish_attempts "
+                "WHERE provider = ? AND source_key = ? AND source_version = ?",
+                (provider, source_key, source_version),
             )
 
     def stage_payload(
@@ -674,6 +804,27 @@ def combine_mapping_metadata(
     base = dict(mapping.metadata) if mapping is not None else {}
     base.update(updates)
     return base
+
+
+def publication_payload_fingerprint(value: Any) -> str:
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def _publication_attempt_from_row(row: sqlite3.Row) -> PublicationAttempt:
+    return PublicationAttempt(
+        provider=str(row["provider"]),
+        source_key=str(row["source_key"]),
+        source_version=int(row["source_version"]),
+        fingerprint=str(row["fingerprint"]),
+        expected_text=str(row["expected_text"]),
+        previous_remote_id=(
+            str(row["previous_remote_id"]) if row["previous_remote_id"] is not None else None
+        ),
+        remote_id=str(row["remote_id"]) if row["remote_id"] is not None else None,
+        remote_uri=str(row["remote_uri"]) if row["remote_uri"] is not None else None,
+        started_at=float(row["started_at"]),
+    )
 
 
 def _load_symbol(path: str) -> Callable[..., Any]:

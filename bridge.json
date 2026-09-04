@@ -53,6 +53,16 @@
       "timeoutMs": 120000,
       "category": "test"
     },
+    "test-social-plugin": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/social-plugin && uv run --extra dev python -m pytest -q"
+      ],
+      "description": "Run social-plugin tests",
+      "timeoutMs": 120000,
+      "category": "test"
+    },
     "lint-call-baxter": {
       "run": [
         "bash",
@@ -103,6 +113,16 @@
       "timeoutMs": 120000,
       "category": "lint"
     },
+    "lint-social-plugin": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/social-plugin && uv run --extra dev ruff check ."
+      ],
+      "description": "Run social-plugin ruff",
+      "timeoutMs": 120000,
+      "category": "lint"
+    },
     "typecheck-call-baxter": {
       "run": [
         "bash",
@@ -130,6 +150,16 @@
         "cd packages/wordpress-plugin && uv run --extra dev python -m mypy src"
       ],
       "description": "Run wordpress-plugin mypy",
+      "timeoutMs": 120000,
+      "category": "lint"
+    },
+    "typecheck-social-plugin": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/social-plugin && uv run --extra dev python -m mypy src"
+      ],
+      "description": "Run social-plugin mypy",
       "timeoutMs": 120000,
       "category": "lint"
     },
@@ -170,6 +200,16 @@
         "cd packages/wordpress-plugin && rm -rf dist && uv build --sdist --wheel"
       ],
       "description": "Build wordpress-plugin package",
+      "timeoutMs": 120000,
+      "category": "build"
+    },
+    "build-social-plugin": {
+      "run": [
+        "bash",
+        "-lc",
+        "cd packages/social-plugin && rm -rf dist && uv build --sdist --wheel"
+      ],
+      "description": "Build social-plugin package",
       "timeoutMs": 120000,
       "category": "build"
     },

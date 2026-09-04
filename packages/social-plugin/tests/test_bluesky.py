@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 import httpx
+import pytest
 from call_baxter.models import ActionInvocation
 from call_baxter.registry import Registry
 
@@ -112,3 +113,28 @@ def test_bluesky_can_authenticate_with_app_password() -> None:
         "/xrpc/com.atproto.server.createSession",
         "/xrpc/com.atproto.repo.createRecord",
     ]
+
+
+
+def test_bluesky_rate_limit_error_is_not_swallowed() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, headers={"Retry-After": "30"}, json={"error": "RateLimitExceeded"})
+
+    registry = Registry()
+    register(
+        registry,
+        {
+            "access_token": "token",
+            "repo": "did:plc:test",
+            "http_transport": httpx.MockTransport(handler),
+        },
+    )
+
+    with pytest.raises(httpx.HTTPStatusError) as excinfo:
+        registry.action_executors["bluesky.create_post"](
+            ActionInvocation(kind="bluesky.create_post", args={"text": "rate limited"}),
+            object(),
+        )
+
+    assert excinfo.value.response.status_code == 429
+    assert excinfo.value.response.headers["Retry-After"] == "30"
