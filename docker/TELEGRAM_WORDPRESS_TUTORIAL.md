@@ -73,6 +73,8 @@ WORDPRESS_DB_ROOT_PASSWORD=demo-root-password-change-me
 # Publication policy used by the example.
 WP_PUBLISH_STATUS=draft
 WP_REQUIRED_HASHTAG="#blog"
+WP_CATEGORIES=
+WP_TAGS=
 ```
 
 The sample values make the configuration shape easy to recognize; the actual setup steps below generate or obtain proper secrets instead of reusing these strings.
@@ -151,9 +153,34 @@ WP_USERNAME=wp-bot
 WP_APP_PASSWORD="replace-after-wordpress-setup"
 WP_PUBLISH_STATUS=draft
 WP_REQUIRED_HASHTAG="#blog"
+WP_CATEGORIES=
+WP_TAGS=
 ```
 
 For an actual deployment, the resulting file should contain the real BotFather token and the generated database passwords, not the demonstration strings above.
+
+`WP_CATEGORIES` and `WP_TAGS` are comma-separated numeric WordPress term IDs. Docker supplies environment variables as strings, and Call Baxter converts these values to integers before sending them to WordPress; taxonomy names such as `News` are not accepted as IDs.
+
+To retrieve category IDs without enabling the WordPress REST API, query WordPress directly from its container:
+
+```text
+docker compose exec -T wordpress php -r 'require "/var/www/html/wp-load.php"; foreach (get_terms(["taxonomy"=>"category","hide_empty"=>false]) as $term) echo $term->term_id."\t".$term->name."\t".$term->slug."\n";'
+```
+
+Copy the desired `term_id` values into `WP_CATEGORIES=4,9` (or the hashtag-specific `WP_*_CATEGORY_ID` variables) and restart Call Baxter.
+
+The Call Baxter container also exposes a `cb` executable backed by the installed Call Baxter CLI and configured for its Unix socket by default:
+
+```text
+docker compose exec call-baxter cb ingress runs --limit 20
+docker compose exec call-baxter cb ingress reingest ing:123
+```
+
+`WP_REQUIRED_HASHTAG` accepts a single hashtag such as `#blog`; leave it empty
+to disable required-hashtag filtering. `WP_CATEGORIES` and `WP_TAGS` accept
+comma-separated WordPress term IDs such as `4,9`. They are fallback terms; the
+default Docker config also maps `#blog` and `#news` through
+`WP_BLOG_CATEGORY_ID` and `WP_NEWS_CATEGORY_ID`.
 
 For the first run, leave the webhook domain values as placeholders. Caddy is in an optional Compose profile and will not start in polling mode.
 

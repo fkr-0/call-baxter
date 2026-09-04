@@ -42,6 +42,8 @@ on 4xx/5xx responses and `health` exits non-zero unless the response contains
 ## Ingress and pollers
 
 - `GET /v1/ingress`
+- `GET /v1/ingress/runs` — list durable ingress ledger entries
+- `POST /v1/ingress/runs/{ingress_ref}/reingest` — rerun a stored payload through its original ingress
 - `POST /v1/ingress/{name}` — synchronous by default; add `?async=true` for a receipt
 - `POST /v1/webhooks/{name}` — asynchronous by default; add `?async=false` for the result
 - `GET /v1/ingress/results/{receipt_ref}` — inspect an in-process async receipt
@@ -57,6 +59,12 @@ progresses through `accepted`, `processing`, and either `complete` or `failed`.
 Receipt storage is process-local and capped for diagnostics. Only terminal `complete` or
 `failed` receipts are eligible for trimming; accepted and processing receipts remain
 available until their work reaches a terminal state.
+
+Ingress runs are also recorded durably in SQLite before handler execution. The
+ledger preserves the ingress name, original payload, terminal status, result, and
+error text. Use `call-baxter ingress runs` to find a run and
+`call-baxter ingress reingest ing:123` to reintroduce that payload under the
+currently loaded config and rules.
 
 The synchronous `/v1/events/publish` contract is unchanged.
 

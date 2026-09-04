@@ -36,7 +36,14 @@ class RuntimeClient(Protocol):
     def publish_event(self, event: EventEnvelope) -> dict[str, Any]: ...
     def execute_action(self, action: ActionInvocation) -> dict[str, Any]: ...
     def list_ingress(self) -> list[dict[str, Any]]: ...
+    def list_ingress_runs(
+        self,
+        *,
+        ingress_name: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]: ...
     def run_ingress(self, name: str, payload: dict[str, Any]) -> dict[str, Any]: ...
+    def reingest_ingress(self, ingress_ref: str) -> dict[str, Any]: ...
     def list_pollers(self) -> list[dict[str, Any]]: ...
     def run_poller(self, name: str, config: dict[str, Any] | None = None) -> dict[str, Any]: ...
     def list_schedules(self) -> list[dict[str, Any]]: ...
@@ -129,8 +136,19 @@ class LocalRuntimeClient:
     def list_ingress(self) -> list[dict[str, Any]]:
         return self.runtime.list_ingress()
 
+    def list_ingress_runs(
+        self,
+        *,
+        ingress_name: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        return self.runtime.list_ingress_runs(ingress_name=ingress_name, limit=limit)
+
     def run_ingress(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
         return self.runtime.run_ingress(name, payload).model_dump()
+
+    def reingest_ingress(self, ingress_ref: str) -> dict[str, Any]:
+        return self.runtime.reingest_ingress(ingress_ref).model_dump()
 
     def list_pollers(self) -> list[dict[str, Any]]:
         return self.runtime.list_pollers()
@@ -267,8 +285,22 @@ class HttpRuntimeClient:
     def list_ingress(self) -> list[dict[str, Any]]:
         return self._get('/v1/ingress')['items']
 
+    def list_ingress_runs(
+        self,
+        *,
+        ingress_name: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {'limit': limit}
+        if ingress_name is not None:
+            params['ingress_name'] = ingress_name
+        return self._get('/v1/ingress/runs', params=params)['items']
+
     def run_ingress(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
         return self._post(f'/v1/ingress/{name}', payload)
+
+    def reingest_ingress(self, ingress_ref: str) -> dict[str, Any]:
+        return self._post(f'/v1/ingress/runs/{ingress_ref}/reingest')
 
     def list_pollers(self) -> list[dict[str, Any]]:
         return self._get('/v1/pollers')['items']

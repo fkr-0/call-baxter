@@ -12,7 +12,7 @@ from threading import Lock
 from typing import Any, Iterator
 from uuid import uuid4
 
-from ..refs import make_action_ref, make_event_ref
+from ..refs import make_action_ref, make_event_ref, make_ingress_ref
 
 
 _SCHEMA_INIT_LOCK = Lock()
@@ -43,7 +43,7 @@ def _enable_wal(conn: sqlite3.Connection) -> None:
 
 
 class Database:
-    CURRENT_SCHEMA_VERSION = 8
+    CURRENT_SCHEMA_VERSION = 9
 
     def __init__(self, database_url: str | Path):
         self.path = Path(database_url).expanduser().resolve()
@@ -185,6 +185,100 @@ class Database:
 
     def now(self) -> str:
         return datetime.now(timezone.utc).isoformat()
+
+    def record_ingress_start(
+        self,
+        ingress_name: str,
+        payload: dict[str, Any],
+        *,
+        reingest_of: str | None = None,
+    ) -> str:
+        pending_ref = f'pending-{uuid4()}'
+        created_at = self.now()
+        with self.connect() as conn:
+            cursor = conn.execute(
+                '''
+                INSERT INTO ingress_runs (
+                  ref, ingress_name, payload_json, status, created_at, reingest_of
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ''',
+                (
+                    pending_ref,
+                    ingress_name,
+                    json.dumps(payload),
+                    'processing',
+                    created_at,
+                    reingest_of,
+                ),
+            )
+            if cursor.lastrowid is None:
+                raise RuntimeError('ingress insert did not return a row id')
+            row_id = int(cursor.lastrowid)
+            ref = make_ingress_ref(row_id)
+            conn.execute('UPDATE ingress_runs SET ref = ? WHERE id = ?', (ref, row_id))
+        return ref
+
+    def finish_ingress_run(
+        self,
+        ingress_ref: str,
+        *,
+        status: str,
+        result: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                '''
+                UPDATE ingress_runs
+                SET status = ?, result_json = ?, error = ?, finished_at = ?
+                WHERE ref = ?
+                ''',
+                (
+                    status,
+                    json.dumps(result) if result is not None else None,
+                    error,
+                    self.now(),
+                    ingress_ref,
+                ),
+            )
+
+    @staticmethod
+    def _ingress_row(row: sqlite3.Row) -> dict[str, Any]:
+        result_json = row['result_json']
+        return {
+            'ref': row['ref'],
+            'ingress_name': row['ingress_name'],
+            'payload': json.loads(row['payload_json']),
+            'status': row['status'],
+            'result': json.loads(result_json) if result_json else None,
+            'error': row['error'],
+            'created_at': row['created_at'],
+            'finished_at': row['finished_at'],
+            'reingest_of': row['reingest_of'],
+        }
+
+    def get_ingress_run(self, ingress_ref: str) -> dict[str, Any] | None:
+        row = self.query_one('SELECT * FROM ingress_runs WHERE ref = ?', (ingress_ref,))
+        return None if row is None else self._ingress_row(row)
+
+    def list_ingress_runs(
+        self,
+        *,
+        ingress_name: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        if not 1 <= limit <= 500:
+            raise ValueError('ingress run limit must be between 1 and 500')
+        sql = 'SELECT * FROM ingress_runs'
+        params: tuple[Any, ...]
+        if ingress_name is not None:
+            sql += ' WHERE ingress_name = ?'
+            params = (ingress_name,)
+        else:
+            params = ()
+        sql += ' ORDER BY id DESC LIMIT ?'
+        params = (*params, limit)
+        return [self._ingress_row(row) for row in self.query_all(sql, params)]
 
     def record_event(
         self,

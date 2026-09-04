@@ -117,7 +117,73 @@ class RuntimeApp:
         return self.actions.execute(action, event=event, registry=registry)
 
     def run_ingress(self, name: str, payload: dict[str, Any]) -> IngressResult:
-        return self.events.run_ingress(name, payload)
+        ingress_ref = self.db.record_ingress_start(name, payload)
+        _log.info(
+            "Ingress run started: ref=%s name=%s payload_keys=%s",
+            ingress_ref,
+            name,
+            sorted(payload),
+        )
+        try:
+            result = self.events.run_ingress(name, payload)
+        except Exception as exc:
+            self.db.finish_ingress_run(ingress_ref, status='failed', error=str(exc))
+            _log.exception("Ingress run failed: ref=%s name=%s", ingress_ref, name)
+            raise
+        result = result.model_copy(update={'ingress_ref': ingress_ref})
+        self.db.finish_ingress_run(ingress_ref, status='complete', result=result.model_dump())
+        _log.info(
+            "Ingress run completed: ref=%s name=%s events=%d rules=%d actions=%d",
+            ingress_ref,
+            name,
+            len(result.emitted_refs),
+            len(result.matched_rule_ids),
+            len(result.action_refs),
+        )
+        return result
+
+    def reingest_ingress(self, ingress_ref: str) -> IngressResult:
+        run = self.db.get_ingress_run(ingress_ref)
+        if run is None:
+            raise KeyError(f'unknown ingress run: {ingress_ref}')
+        payload = run.get('payload')
+        if not isinstance(payload, dict):
+            raise ValueError(f'ingress run has non-object payload: {ingress_ref}')
+        replay_ref = self.db.record_ingress_start(
+            str(run['ingress_name']),
+            payload,
+            reingest_of=ingress_ref,
+        )
+        _log.info(
+            "Ingress reingest started: ref=%s source_ref=%s name=%s payload_keys=%s",
+            replay_ref,
+            ingress_ref,
+            run['ingress_name'],
+            sorted(payload),
+        )
+        try:
+            result = self.events.run_ingress(str(run['ingress_name']), payload)
+        except Exception as exc:
+            self.db.finish_ingress_run(replay_ref, status='failed', error=str(exc))
+            _log.exception(
+                "Ingress reingest failed: ref=%s source_ref=%s name=%s",
+                replay_ref,
+                ingress_ref,
+                run['ingress_name'],
+            )
+            raise
+        result = result.model_copy(update={'ingress_ref': replay_ref, 'reingest_of': ingress_ref})
+        self.db.finish_ingress_run(replay_ref, status='complete', result=result.model_dump())
+        _log.info(
+            "Ingress reingest completed: ref=%s source_ref=%s name=%s events=%d rules=%d actions=%d",
+            replay_ref,
+            ingress_ref,
+            run['ingress_name'],
+            len(result.emitted_refs),
+            len(result.matched_rule_ids),
+            len(result.action_refs),
+        )
+        return result
 
     def run_poller(self, name: str, config: dict[str, Any] | None = None) -> PollerRunResult:
         return self.events.run_poller(name, config)
@@ -145,6 +211,14 @@ class RuntimeApp:
 
     def list_ingress(self) -> list[dict[str, Any]]:
         return self.state.list_ingress()
+
+    def list_ingress_runs(
+        self,
+        *,
+        ingress_name: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        return self.db.list_ingress_runs(ingress_name=ingress_name, limit=limit)
 
     def event_context(self, kind: str | None = None) -> list[dict[str, Any]] | dict[str, Any]:
         return self.state.event_context(kind)

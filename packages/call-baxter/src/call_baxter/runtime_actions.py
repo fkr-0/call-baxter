@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 from typing import Any
 
 from .models import (
@@ -14,6 +15,9 @@ from .registry import Registry
 from .runtime_validation import validate_payload
 from .store.db import Database
 from .template import render_payload
+
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -146,6 +150,18 @@ class ActionRunner:
                     message=f'{type(exc).__name__}: {exc}',
                 )
         self.db.finish_action(action_ref, 'ok' if result.ok else 'error', result.model_dump(), None if result.ok else result.message)
+        reason = result.outputs.get('reason') if isinstance(result.outputs, dict) else None
+        _log.log(
+            logging.WARNING if not result.ok else logging.INFO,
+            "Action completed: ref=%s kind=%s status=%s code=%s event_ref=%s rule_id=%s reason=%s",
+            action_ref,
+            action.kind,
+            'ok' if result.ok else 'error',
+            result.code,
+            event_ref or '-',
+            rule_id or '-',
+            reason or '-',
+        )
         return action_ref, result
 
     def _execution_provenance(

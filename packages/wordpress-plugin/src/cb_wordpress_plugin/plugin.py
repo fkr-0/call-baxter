@@ -1311,7 +1311,7 @@ def _resolve_status(hashtags: list[str], args: dict[str, Any], config: dict[str,
 def _resolve_category_ids(
     hashtags: list[str], args: dict[str, Any], config: dict[str, Any]
 ) -> list[int] | None:
-    explicit = _to_int_list(args.get("categories"))
+    explicit = _to_int_list(args.get("categories"), field_name="categories")
     if explicit is not None:
         return explicit
     route = dict(config.get("category_ids_by_hashtag") or {})
@@ -1322,16 +1322,16 @@ def _resolve_category_ids(
             categories.append(int(route[hashtag]))
     if categories:
         return categories
-    return _to_int_list(config.get("categories"))
+    return _to_int_list(config.get("categories"), field_name="categories")
 
 
 def _resolve_tag_ids(
     client: WordPressClient, hashtags: list[str], args: dict[str, Any], config: dict[str, Any]
 ) -> list[int] | None:
-    explicit = _to_int_list(args.get("tags"))
+    explicit = _to_int_list(args.get("tags"), field_name="tags")
     if explicit is not None:
         return explicit
-    configured = _to_int_list(config.get("tags"))
+    configured = _to_int_list(config.get("tags"), field_name="tags")
     if configured is not None:
         return configured
     sync_enabled = bool(
@@ -1355,12 +1355,23 @@ def _resolve_tag_ids(
     return tag_ids or None
 
 
-def _to_int_list(value: Any) -> list[int] | None:
+def _to_int_list(value: Any, *, field_name: str = "term IDs") -> list[int] | None:
     if value is None:
         return None
+    items: list[Any]
     if isinstance(value, (list, tuple)):
-        return [int(item) for item in value]
-    return [int(value)]
+        items = list(value)
+    elif isinstance(value, str):
+        items = [item.strip() for item in value.split(",") if item.strip()]
+    else:
+        items = [value]
+    try:
+        return [int(item) for item in items] or None
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"WordPress {field_name} must contain numeric term IDs, not names; "
+            "retrieve IDs with WP-CLI or a direct WordPress database query"
+        ) from exc
 
 
 def _optional_int(value: Any) -> int | None:

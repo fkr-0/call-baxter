@@ -237,6 +237,8 @@ def _action_summaries(runtime: RuntimeApp, action_refs: list[str]) -> list[dict[
             "ref": item.get("ref"),
             "kind": item.get("kind"),
             "status": item.get("status"),
+            "code": (item.get("result") or {}).get("code"),
+            "reason": (item.get("result") or {}).get("outputs", {}).get("reason"),
             "error": item.get("error"),
         }
         for item in runtime.list_actions()
@@ -474,7 +476,7 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Call Baxter Daemon",
-        version="0.7.6",  # kept in sync with pyproject.toml
+        version="0.7.7",  # kept in sync with pyproject.toml
         description="Event-driven runtime with plugin system and rule engine",
         lifespan=lifespan,
     )
@@ -698,6 +700,29 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     def get_ingress() -> dict[str, Any]:
         """List available ingress points."""
         return {"items": rt().list_ingress()}
+
+    @app.get("/v1/ingress/runs", tags=["Ingress"])
+    def get_ingress_runs(
+        ingress_name: str | None = None,
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> dict[str, Any]:
+        """List recorded ingress runs."""
+        return {
+            "items": rt().list_ingress_runs(
+                ingress_name=ingress_name,
+                limit=limit,
+            )
+        }
+
+    @app.post("/v1/ingress/runs/{ingress_ref:path}/reingest", tags=["Ingress"])
+    def post_ingress_reingest(ingress_ref: str) -> Any:
+        """Re-run a recorded ingress payload through its original ingress point."""
+        try:
+            return rt().reingest_ingress(ingress_ref).model_dump()
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/v1/ingress/{name:path}", tags=["Ingress"])
     async def post_ingress(

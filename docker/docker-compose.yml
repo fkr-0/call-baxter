@@ -23,6 +23,9 @@ services:
       XDG_CACHE_HOME: /srv/data/xdg/cache
       XDG_STATE_HOME: /srv/data/xdg/state
       TGCLI_DATABASE_URL: /srv/data/tg.db
+      CB_CONFIG_FILE: /srv/config/call-baxter.yml
+      CB_DATABASE_URL: /srv/data/cb.db
+      CB_DAEMON_URL: http+unix:///srv/run/cb.sock
     volumes:
       - ./state/run:/srv/run
       - ./state/data:/srv/data

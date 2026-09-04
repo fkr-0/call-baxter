@@ -20,9 +20,12 @@ def test_init_schema_is_idempotent_and_preserves_existing_events(tmp_path):
     db = Database(tmp_path / "s.db")
     db.init_schema()
     ref = db.record_event("test", "test.event", "subject:1", db.now(), {"ok": True}, None, "trace-1")
+    ingress_ref = db.record_ingress_start("test.ingress", {"ok": True})
+    db.finish_ingress_run(ingress_ref, status="complete", result={"emitted_refs": [ref]})
     db.init_schema()
     assert ver(db) == Database.CURRENT_SCHEMA_VERSION
     assert [e["ref"] for e in db.list_events()] == [ref]
+    assert [run["ref"] for run in db.list_ingress_runs()] == [ingress_ref]
 
 
 def test_init_schema_rejects_future_user_version(tmp_path):
@@ -55,9 +58,23 @@ def test_init_schema_upgrades_v2_database_with_schedule_claims(tmp_path):
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 8
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 9
     table = db.query_one(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='schedule_claims'"
+    )
+    assert table is not None
+
+
+def test_init_schema_upgrades_old_database_with_ingress_runs(tmp_path):
+    db = Database(tmp_path / "s.db")
+    with db.connect() as conn:
+        conn.execute("PRAGMA user_version = 8")
+
+    db.init_schema()
+
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 9
+    table = db.query_one(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='ingress_runs'"
     )
     assert table is not None
 
@@ -69,7 +86,7 @@ def test_init_schema_upgrades_v3_database_with_rule_policy_tables(tmp_path):
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 8
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 9
     tables = {
         str(row["name"])
         for row in db.query_all(
@@ -126,7 +143,7 @@ def test_init_schema_upgrades_v4_provenance_columns_without_inventing_history(tm
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 8
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 9
     event_columns = {str(row["name"]) for row in db.query_all("PRAGMA table_info(events)")}
     action_columns = {str(row["name"]) for row in db.query_all("PRAGMA table_info(actions)")}
     assert "rule_set_fingerprint" in event_columns
@@ -205,7 +222,7 @@ def test_init_schema_upgrades_v5_policy_provenance_without_inventing_replay_evid
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 8
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 9
     event = db.get_event("evt:v5")
     assert event is not None
     assert event["rule_set_fingerprint"] == "sha256:legacy-phase4"
@@ -326,7 +343,7 @@ def test_init_schema_upgrades_v7_action_evidence_fingerprint_without_inventing_h
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 8
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 9
     columns = {str(row["name"]) for row in db.query_all("PRAGMA table_info(actions)")}
     assert "action_evidence_fingerprint_version" in columns
     assert "action_evidence_fingerprint" in columns
@@ -382,7 +399,7 @@ def test_init_schema_upgrades_v6_action_execution_provenance_without_inventing_h
 
     db.init_schema()
 
-    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 8
+    assert ver(db) == Database.CURRENT_SCHEMA_VERSION == 9
     columns = {str(row["name"]) for row in db.query_all("PRAGMA table_info(actions)")}
     assert "execution_provenance_json" in columns
     action = db.list_actions()[0]

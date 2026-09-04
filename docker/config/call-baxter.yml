@@ -16,7 +16,9 @@ plugins:
       username: ${WP_USERNAME}
       app_password: ${WP_APP_PASSWORD}
       publish_status: ${WP_PUBLISH_STATUS:-draft}
-      required_hashtag: ${WP_REQUIRED_HASHTAG:-#blog}
+      required_hashtag: ${WP_REQUIRED_HASHTAG:-}
+      categories: ${WP_CATEGORIES:-}
+      tags: ${WP_TAGS:-}
       state_db_path: /srv/data/wp-publications.db
       media_group_wait_seconds: 45
       orphan_media_cleanup_after_seconds: ${WP_ORPHAN_MEDIA_CLEANUP_AFTER_SECONDS:-86400}

@@ -13,13 +13,18 @@ WORKDIR /opt/baxter
 COPY packages/call-baxter /opt/baxter/call-baxter
 COPY packages/tg-agent-cli /opt/baxter/tg-agent-cli
 COPY packages/wordpress-plugin /opt/baxter/wordpress-plugin
-COPY docker/entrypoint-call-baxter.sh /usr/local/bin/call-baxter-container
 
-RUN chmod +x /usr/local/bin/call-baxter-container \
-    && pip install --no-cache-dir \
+RUN pip install --no-cache-dir \
       /opt/baxter/call-baxter \
       /opt/baxter/tg-agent-cli \
       /opt/baxter/wordpress-plugin
+
+# Install the daemon entrypoint and a convenience `cb` wrapper after pip so the
+# wrapper remains the authoritative /usr/local/bin/cb executable.
+COPY docker/entrypoint-call-baxter.sh /usr/local/bin/call-baxter-container
+COPY docker/entrypoint-cb.sh /usr/local/bin/cb
+
+RUN chmod +x /usr/local/bin/call-baxter-container /usr/local/bin/cb
 
 RUN groupadd --system --gid 10001 call-baxter \
     && useradd --system --uid 10001 --gid call-baxter --home-dir /srv/data/home call-baxter \

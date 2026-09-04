@@ -398,6 +398,8 @@ class ScheduleSpec(BaseModel):
 
 class IngressResult(BaseModel):
     ingress_name: str
+    ingress_ref: str | None = None
+    reingest_of: str | None = None
     emitted_refs: list[str] = Field(default_factory=list)
     matched_rule_ids: list[str] = Field(default_factory=list)
     action_refs: list[str] = Field(default_factory=list)

@@ -339,6 +339,32 @@ class EventsPublishCmd(BaseModel):
         print(_format_output(result))
 
 
+class EventsReingestTelegramCmd(BaseModel):
+    """Re-run telegram.update ingress from a stored Telegram event's raw update."""
+
+    event_ref: CliPositionalArg[str] = Field(
+        description="Persisted Telegram event ref containing attrs.raw_update"
+    )
+
+    def cli_cmd(self) -> None:
+        root = get_root_cli()
+        raw_update = _stored_telegram_raw_update(root.client(), self.event_ref)
+        result = root.client().run_ingress("telegram.update", raw_update)
+        print(_format_output(result))
+
+
+def _stored_telegram_raw_update(client: Any, event_ref: str) -> dict[str, Any]:
+    for event in client.list_events():
+        if event.get("ref") != event_ref:
+            continue
+        attrs = event.get("attrs") or {}
+        raw_update = attrs.get("raw_update")
+        if not isinstance(raw_update, dict):
+            raise SystemExit(f"{event_ref} does not contain attrs.raw_update")
+        return raw_update
+    raise SystemExit(f"event not found: {event_ref}")
+
+
 class EventsGroup(BaseModel):
     """Query and publish events."""
 
@@ -347,6 +373,9 @@ class EventsGroup(BaseModel):
     )
     publish: CliSubCommand[EventsPublishCmd] = Field(
         description="Publish a new event - provide kind, source, and attributes file"
+    )
+    reingest_telegram: CliSubCommand[EventsReingestTelegramCmd] = Field(
+        description="Re-run telegram.update ingress from a stored Telegram event"
     )
 
     def cli_cmd(self) -> None:
@@ -431,14 +460,48 @@ class IngressRunCmd(BaseModel):
         print(_format_output(result))
 
 
+class IngressRunsListCmd(BaseModel):
+    """List recorded ingress runs."""
+
+    ingress_name: str | None = Field(default=None, description="Filter by ingress name")
+    limit: int = Field(default=100, ge=1, le=500, description="Maximum runs to return")
+
+    def cli_cmd(self) -> None:
+        root = get_root_cli()
+        result = {
+            "items": root.client().list_ingress_runs(
+                ingress_name=self.ingress_name,
+                limit=self.limit,
+            )
+        }
+        print(_format_output(result))
+
+
+class IngressReingestCmd(BaseModel):
+    """Re-run a recorded ingress payload through its original ingress point."""
+
+    ingress_ref: CliPositionalArg[str] = Field(description="Recorded ingress run ref")
+
+    def cli_cmd(self) -> None:
+        root = get_root_cli()
+        result = root.client().reingest_ingress(self.ingress_ref)
+        print(_format_output(result))
+
+
 class IngressGroup(BaseModel):
     """Manage ingress points - external entry points for triggering events."""
 
     list: CliSubCommand[IngressListCmd] = Field(
         description="List available ingress points"
     )
+    runs: CliSubCommand[IngressRunsListCmd] = Field(
+        description="List recorded ingress runs"
+    )
     run: CliSubCommand[IngressRunCmd] = Field(
         description="Run an ingress point by name with provided payload"
+    )
+    reingest: CliSubCommand[IngressReingestCmd] = Field(
+        description="Re-run a recorded ingress payload through its original ingress point"
     )
 
     def cli_cmd(self) -> None:

@@ -53,7 +53,7 @@ After the wheels have been built, their focused installed-artifact smoke test is
 The complete release gate additionally starts both shipped container configurations:
 
 ```bash
-./scripts/verify-release.sh v0.7.6
+./scripts/verify-release.sh v0.7.7
 ```
 
 Focused infra todo verification is also available with:
@@ -88,12 +88,12 @@ Use `infra/` only for the minimal Call Baxter + Caddy layout. That image does no
 
 ## TGEX replacement release
 
-Release `v0.7.6` ships `call-baxter`, `tg-agent-cli`, and `cb-wordpress-plugin` as one coordinated replacement for the former TGEX/`telegras2` application.
+Release `v0.7.7` ships `call-baxter`, `tg-agent-cli`, and `cb-wordpress-plugin` as one coordinated replacement for the former TGEX/`telegras2` application.
 
-This patch release adds operator analytics, callback audit trails, and Markdown exports in
-`tg-agent-cli`, and hardens Telegram inline-keyboard callback handling and in-place message edits.
-The operational acceptance metadata validated in `v0.7.1` remains part of the release
-verification contract.
+This patch release adds durable ingress/reingest diagnostics, richer Telegram status output,
+the bounded local `file.out` helper, Docker channel-post mirroring/operator conveniences, and
+safer WordPress taxonomy configuration. The operational acceptance metadata validated in
+`v0.7.1` remains part of the release verification contract.
 
 The `call-baxter` package installs compatible `telegras` and `telegras2` launchers. Existing webhook and polling deployments can retain the legacy command names, environment aliases, webhook path, `/healthz`, and `/internal/introspection/*` clients while the process runs the Call Baxter runtime.
 

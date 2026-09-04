@@ -16,6 +16,22 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS ix_events_kind ON events(kind);
 CREATE INDEX IF NOT EXISTS ix_events_source ON events(source);
 
+CREATE TABLE IF NOT EXISTS ingress_runs (
+  id INTEGER PRIMARY KEY,
+  ref TEXT NOT NULL UNIQUE,
+  ingress_name TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL,
+  result_json TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  finished_at TEXT,
+  reingest_of TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_ingress_runs_name ON ingress_runs(ingress_name);
+CREATE INDEX IF NOT EXISTS ix_ingress_runs_status ON ingress_runs(status);
+CREATE INDEX IF NOT EXISTS ix_ingress_runs_reingest_of ON ingress_runs(reingest_of);
+
 CREATE TABLE IF NOT EXISTS actions (
   id INTEGER PRIMARY KEY,
   ref TEXT NOT NULL UNIQUE,

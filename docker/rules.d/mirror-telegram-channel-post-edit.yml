@@ -1,0 +1,9 @@
+id: mirror-telegram-channel-post-edit
+enabled: true
+match:
+  source: telegram
+  kind: telegram.channel_post.edited
+actions:
+  - kind: wordpress.mirror_telegram_message
+    args:
+      update: "{{ event.attrs.raw_update }}"

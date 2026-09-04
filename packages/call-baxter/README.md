@@ -67,6 +67,23 @@ and the active runtime remains unchanged. Configure the watcher with:
 - `CALL_BAXTER_CONFIG_RELOAD_ENABLED=false` to disable it.
 - `CALL_BAXTER_CONFIG_RELOAD_SECONDS=1.0` to change the polling interval.
 
+The built-in `call_baxter.plugins.file_out` helper provides a bounded local text sink for
+rules that need to emit reports, prompts, or handoff files. It must be configured with an
+explicit base directory; action paths are relative to that directory and escapes are rejected:
+
+```yaml
+plugins:
+  - module: call_baxter.plugins.file_out
+    config:
+      base_dir: /srv/data/file-out
+      max_bytes: 1048576
+      create_parents: true
+```
+
+Rules can then invoke `file.out` with `path`, `content`, and optional `mode: append`. The
+default mode is `write`. Because append is available, the action is intentionally classified
+as a local non-idempotent side effect and is not action-replay eligible.
+
 Webhook endpoints acknowledge asynchronously by default, while ordinary ingress stays
 synchronous:
 

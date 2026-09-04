@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import logging
 import re
 from typing import Any, cast
 
@@ -42,6 +43,7 @@ _PROJECTION_CONTRACT = ActionExecutionContract(
 )
 _TELEGRAM_API_BASE = 'https://api.telegram.org'
 _BOT_TOKEN_ID_PATTERN = re.compile(r'^(?P<bot_id>[1-9][0-9]*):[^\s:]+$')
+_log = logging.getLogger(__name__)
 
 
 def register(registry: Registry, config: dict[str, Any] | None = None) -> None:
@@ -449,10 +451,28 @@ def _project_and_build_events(
         finally:
             if owns_api:
                 _close_api(projection_api)
-    return [
+    events = [
         _enrich_structured_callback(EventEnvelope.model_validate(item))
         for item in bridge.build_cb_events(update, source=source)
     ]
+    update_id = update.get('update_id', '?')
+    update_type = bridge.detect_update_type(update)
+    if not events:
+        _log.info(
+            "Telegram update produced no Call Baxter events: update_id=%s update_type=%s source=%s payload_keys=%s",
+            update_id,
+            update_type,
+            source,
+            sorted(update),
+        )
+    else:
+        _log.info(
+            "Telegram update normalized: update_id=%s update_type=%s events=%d",
+            update_id,
+            update_type,
+            len(events),
+        )
+    return events
 
 
 def _enrich_structured_callback(event: EventEnvelope) -> EventEnvelope:

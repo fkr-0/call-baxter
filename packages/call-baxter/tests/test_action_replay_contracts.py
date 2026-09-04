@@ -7,6 +7,7 @@ from call_baxter.models import (
 from call_baxter.plugins import (
     caldav,
     docker_watch,
+    file_out,
     http_poll,
     mqtt,
     sonic_byte,
@@ -23,6 +24,7 @@ def _registered_contracts() -> dict[str, ActionExecutionContract]:
     telegram.register(registry, {"api_factory": "call_baxter.testing.fake_telegram:FakeTelegramApi"})
     caldav.register(registry, {})
     docker_watch.register(registry, {})
+    file_out.register(registry, {"base_dir": "/tmp/call-baxter-file-out-contract"})
     http_poll.register(registry, {})
     mqtt.register(registry, {})
     sonic_byte.register(registry, {})
@@ -38,6 +40,7 @@ def test_builtin_action_replay_contracts_are_explicit_and_fail_closed() -> None:
         "caldav.add_todo",
         "caldav.complete_todo",
         "docker.restart",
+        "file.out",
         "http.request",
         "log.write",
         "mqtt.publish",
@@ -70,6 +73,11 @@ def test_builtin_action_replay_contracts_are_explicit_and_fail_closed() -> None:
     assert contracts["caldav.add_event"].replay_safety == "non_idempotent"
     assert contracts["docker.restart"].replay_safety == "non_idempotent"
     assert contracts["mqtt.publish"].replay_safety == "non_idempotent"
+    assert contracts["file.out"].replay_safety == "non_idempotent"
+    assert contracts["file.out"].side_effect_scope == "local"
+    assert contracts["file.out"].authorization_scope == "runtime_local"
+    assert contracts["file.out"].idempotency == "unsupported"
+    assert contracts["file.out"].retry_safety == "unsafe"
 
     # These action kinds vary their side effects based on runtime configuration or
     # invocation details, so their kind-level contract must stay unknown.

@@ -45,6 +45,32 @@ def test_runtime_file_config_expands_env_variables(tmp_path: Path, monkeypatch) 
     assert plugin.config['projection_media_base_dir'] == str(tmp_path / 'media')
 
 
+def test_runtime_file_config_can_default_env_expansion_to_empty(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.delenv('WP_REQUIRED_HASHTAG', raising=False)
+    rules_dir = tmp_path / 'rules.d'
+    rules_dir.mkdir()
+    config_path = tmp_path / 'config.yml'
+    config_path.write_text(
+        '\n'.join(
+            [
+                'plugins:',
+                '  - module: cb_wordpress_plugin.plugin',
+                '    config:',
+                '      required_hashtag: ${WP_REQUIRED_HASHTAG:-}',
+                f'rules_dir: {rules_dir}',
+            ]
+        ),
+        encoding='utf-8',
+    )
+
+    cfg = RuntimeFileConfig.load(config_path)
+
+    plugin = cfg.normalized_plugins()[0]
+    assert plugin.config['required_hashtag'] == ''
+
+
 def test_webhook_route_accepts_raw_payload_without_wrapper(tmp_path: Path) -> None:
     rules_dir = tmp_path / 'rules.d'
     rules_dir.mkdir()
@@ -223,6 +249,19 @@ def test_http_runtime_client_maps_endpoints() -> None:
             )
         if request.url.path == "/v1/ingress":
             return httpx.Response(200, json={"items": [{"name": "telegram.update"}]})
+        if request.url.path == "/v1/ingress/runs":
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "ref": "ing:1",
+                            "ingress_name": "telegram.update",
+                            "payload": {"update_id": 1},
+                        }
+                    ]
+                },
+            )
         if request.url.path == "/v1/pollers":
             return httpx.Response(200, json={"items": [{"name": "system.heartbeat"}]})
         if request.url.path == "/v1/schedules":
@@ -251,6 +290,8 @@ def test_http_runtime_client_maps_endpoints() -> None:
             )
         if request.url.path == "/v1/ingress/telegram.update":
             return httpx.Response(200, json={"ingress_name": "telegram.update", "emitted_refs": ["evt:1"]})
+        if request.url.path == "/v1/ingress/runs/ing:1/reingest":
+            return httpx.Response(200, json={"ingress_name": "telegram.update", "emitted_refs": ["evt:2"]})
         if request.url.path == "/v1/pollers/system.heartbeat/run":
             return httpx.Response(200, json={"poller_name": "system.heartbeat", "emitted_refs": ["evt:2"]})
         if request.url.path == "/v1/schedules/sync":
@@ -296,9 +337,20 @@ def test_http_runtime_client_maps_endpoints() -> None:
     assert client.publish_event(event) == {"event_ref": "evt:1", "payload_kind": "telegram.message.new"}
     assert client.execute_action(action) == {"action_ref": "act:1", "payload_kind": "wordpress.create_post"}
     assert client.list_ingress() == [{"name": "telegram.update"}]
+    assert client.list_ingress_runs(ingress_name="telegram.update", limit=10) == [
+        {
+            "ref": "ing:1",
+            "ingress_name": "telegram.update",
+            "payload": {"update_id": 1},
+        }
+    ]
     assert client.run_ingress("telegram.update", {"update_id": 1}) == {
         "ingress_name": "telegram.update",
         "emitted_refs": ["evt:1"],
+    }
+    assert client.reingest_ingress("ing:1") == {
+        "ingress_name": "telegram.update",
+        "emitted_refs": ["evt:2"],
     }
     assert client.list_pollers() == [{"name": "system.heartbeat"}]
     assert client.run_poller("system.heartbeat", {"message": "tick"}) == {
@@ -318,6 +370,7 @@ def test_http_runtime_client_maps_endpoints() -> None:
     ) in seen
     assert ("POST", "/v1/policy/events/evt:1/simulate", None) in seen
     assert ("POST", "/v1/policy/events/evt:1/replay", None) in seen
+    assert ("GET", "/v1/ingress/runs", "limit=10&ingress_name=telegram.update") in seen
 
     client.close()
     assert client._http_client is None

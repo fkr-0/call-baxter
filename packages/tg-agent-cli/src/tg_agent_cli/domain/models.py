@@ -25,10 +25,45 @@ class WebhookStatus(BaseModel):
     allowed_updates: list[str] = Field(default_factory=list)
 
 
+class UpdateTypeCount(BaseModel):
+    update_type: str
+    count: int
+
+
+class ChatActivity(BaseModel):
+    chat_id: int
+    type: str
+    title: str | None = None
+    username: str | None = None
+    update_count: int = 0
+    last_seen_at: datetime | None = None
+
+
+class LatestUpdate(BaseModel):
+    update_id: int
+    update_type: str
+    chat_id: int | None = None
+    chat_title: str | None = None
+    received_at: datetime | None = None
+
+
+class PollingSummary(BaseModel):
+    total_runs: int = 0
+    successful_runs: int = 0
+    failed_runs: int = 0
+    last_run_at: datetime | None = None
+    updates_ingested: int = 0
+
+
 class BotStatus(BaseModel):
     bot_ref: str
     mode: Literal['webhook', 'polling', 'idle'] = 'idle'
     db_stats: dict[str, int] = Field(default_factory=dict)
+    db_path: str | None = None
+    updates_by_type: list[UpdateTypeCount] = Field(default_factory=list)
+    active_chats: list[ChatActivity] = Field(default_factory=list)
+    latest_update: LatestUpdate | None = None
+    polling: PollingSummary | None = None
     me: BotIdentity | None = None
     webhook: WebhookStatus | None = None
 

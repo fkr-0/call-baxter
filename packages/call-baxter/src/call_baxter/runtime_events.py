@@ -2,11 +2,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import inspect
+import logging
 from typing import Any
 
 from .models import EventEnvelope, IngressResult, PollerRunResult, PublishResult
 from .runtime_rules import RuleEngine
 from .runtime_state import RuntimeState
+
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -33,6 +37,12 @@ class EventBus:
                 if rule_id not in matched_rule_ids:
                     matched_rule_ids.append(rule_id)
             action_refs.extend(published.action_refs)
+        if not refs:
+            _log.info(
+                "Ingress handler produced no events: name=%s payload_keys=%s",
+                name,
+                sorted(payload),
+            )
         return IngressResult(
             ingress_name=name,
             emitted_refs=refs,

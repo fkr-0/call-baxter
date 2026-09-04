@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.7] - 2026-09-04
+
+### Added
+
+- Added the built-in `call_baxter.plugins.file_out` helper with a `file.out` action for
+  bounded UTF-8 `write`/`append` output beneath an explicitly configured base directory.
+  Relative-path confinement, configurable payload limits, optional parent creation, and an
+  explicit local non-idempotent replay-safety contract keep filesystem output fail-closed.
+- Added a schema-v9 durable ingress-run ledger with stable `ing:*` references, original
+  payload/result/error capture, list/detail plumbing, and reingest of a stored payload through
+  its original ingress. The daemon, local/HTTP clients, and CLI expose ingress-run listing and
+  reingest, while Telegram events can also be reintroduced from their stored `raw_update`.
+- Added richer `tg status` operator output covering update-type counts, active chats, the latest
+  update, polling history, database location, and compact relative-time rendering.
+- Added Docker channel-post/new-edit mirror rules and an in-container `cb` wrapper preconfigured
+  for the mounted Call Baxter config, state database, and Unix-socket daemon.
+
+### Changed
+
+- Made the complete Docker WordPress example accept an empty required hashtag by default and
+  propagate optional comma-separated fallback category/tag term IDs. WordPress taxonomy parsing
+  now accepts CSV numeric IDs and rejects taxonomy names with an actionable error instead of
+  failing later during integer conversion.
+- Expanded runtime diagnostics for ingress, event normalization, and action completion so
+  no-event Telegram updates and action result/reason information remain visible to operators.
+
+### Documentation
+
+- Documented durable ingress/reingest APIs, the container `cb` workflow, WordPress taxonomy ID
+  discovery/configuration, and the bounded `file.out` plugin contract.
+
 ## [0.7.6] - 2026-08-30
 
 ### Fixed
@@ -316,3 +347,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 [0.7.4]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.4
 [0.7.5]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.5
 [0.7.6]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.6
+[0.7.7]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.7

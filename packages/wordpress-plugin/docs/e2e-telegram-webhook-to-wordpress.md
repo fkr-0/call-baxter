@@ -50,12 +50,19 @@ plugins:
       username: ${WP_USERNAME}
       app_password: ${WP_APP_PASSWORD}
       publish_status: ${WP_PUBLISH_STATUS:-draft}
-      required_hashtag: ${WP_REQUIRED_HASHTAG:-#blog}
+      required_hashtag: ${WP_REQUIRED_HASHTAG:-}
+      categories: ${WP_CATEGORIES:-}
+      tags: ${WP_TAGS:-}
       state_db_path: /srv/data/wp-publications.db
       media_group_wait_seconds: 45
 
 rules_dir: /srv/rules.d
 ```
+
+Set `WP_REQUIRED_HASHTAG` to a hashtag such as `#blog` to require it. Leave it
+unset or set it to an empty value to accept messages without a required hashtag.
+Set `WP_CATEGORIES` or `WP_TAGS` to comma-separated WordPress term IDs such as
+`4,9` when you want fallback categories or tags independent of message hashtags.
 
 ## New-message rule
 
