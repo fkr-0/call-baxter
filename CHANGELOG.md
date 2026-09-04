@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.8] - 2026-09-04
+
 ### Changed
 
 - Replaced the monolithic Pydantic-settings-generated `cb` command model with a thin standard
@@ -365,3 +367,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 [0.7.5]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.5
 [0.7.6]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.6
 [0.7.7]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.7
+[0.7.8]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.8
