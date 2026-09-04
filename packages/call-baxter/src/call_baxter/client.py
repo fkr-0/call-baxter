@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from .config import RuntimeFileConfig
+from .config import RuntimeFileConfig, operator_config_view
 from .models import ActionInvocation, EventEnvelope
 from .runtime import RuntimeApp, build_runtime
 from .runtime_policy import PolicyReadService
@@ -15,6 +15,7 @@ from .runtime_policy import PolicyReadService
 
 class RuntimeClient(Protocol):
     def health(self) -> dict[str, Any]: ...
+    def config(self) -> dict[str, Any]: ...
     def reload(self) -> dict[str, Any]: ...
     def list_plugins(self) -> list[str]: ...
     def list_rules(self) -> list[dict[str, Any]]: ...
@@ -59,6 +60,9 @@ class LocalRuntimeClient:
 
     def health(self) -> dict[str, Any]:
         return self.runtime.health().model_dump()
+
+    def config(self) -> dict[str, Any]:
+        return operator_config_view(self.runtime.state.config)
 
     def reload(self) -> dict[str, Any]:
         return self.runtime.reload()
@@ -221,6 +225,9 @@ class HttpRuntimeClient:
     def health(self) -> dict[str, Any]:
         return self._get('/v1/health')
 
+    def config(self) -> dict[str, Any]:
+        return self._get('/v1/config')
+
     def reload(self) -> dict[str, Any]:
         return self._post('/v1/reload')
 
@@ -319,17 +326,24 @@ class HttpRuntimeClient:
 
 
 def build_client(
-    config_file: str | Path,
+    config_file: str | Path | None,
     database_url: str | Path | None = None,
     daemon_url: str | None = None,
     daemon_api_key: str | None = None,
 ) -> RuntimeClient:
-    """Build a local or HTTP-backed runtime client from config."""
+    """Build a local or HTTP-backed runtime client.
+
+    Remote daemon mode does not need a local configuration file. Local mode
+    does, and reports that requirement as a normal CLI-facing ``ValueError``
+    rather than relying on parser/model validation side effects.
+    """
     if daemon_url:
         return HttpRuntimeClient(
             daemon_url,
             api_key=daemon_api_key or os.getenv('CALL_BAXTER_API_KEY'),
         )
+    if config_file is None:
+        raise ValueError('local mode requires --config-file or CB_CONFIG_FILE')
     config = RuntimeFileConfig.load(config_file)
     db_path = database_url or Path(config_file).parent / 'call-baxter.db'
     return LocalRuntimeClient(build_runtime(config, db_path))

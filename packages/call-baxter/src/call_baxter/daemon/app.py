@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, CliApp, SettingsConfigDict
 
-from ..config import RuntimeFileConfig
+from ..config import RuntimeFileConfig, operator_config_view
 from ..models import ActionInvocation, EventEnvelope
 from ..rule_validation import dry_run_rule_source, save_rule_draft_source, validate_rule_source
 from ..runtime import RuntimeApp, build_runtime
@@ -399,7 +399,8 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
             for schedule in runtime.db.list_schedules()
         ]
         _service_log.info(
-            "Call Baxter runtime setup succeeded: mode=daemon plugins=%d rules=%d schedules=%s",
+            "Call Baxter runtime setup succeeded: mode=daemon config=%s plugins=%d rules=%d schedules=%s",
+            runtime.state.config.config_path or str(Path(config_file).resolve()),
             len(runtime.list_plugins()),
             len(runtime.list_rules()),
             configured_schedules,
@@ -555,6 +556,11 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     def get_health() -> Any:
         """Get daemon health status."""
         return rt().health().model_dump()
+
+    @app.get("/v1/config", tags=["Health"])
+    def get_config() -> dict[str, Any]:
+        """Return the active effective config with secret-like values redacted."""
+        return operator_config_view(rt().state.config)
 
     @app.post("/v1/reload", tags=["Health"])
     def post_reload() -> Any:

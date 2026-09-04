@@ -1,9 +1,17 @@
 # Daemon HTTP API
 
-## Health and reload
+## Health, config, and reload
 
 - `GET /v1/health`
+- `GET /v1/config`
 - `POST /v1/reload`
+
+`GET /v1/config` returns the active effective runtime configuration, including the resolved
+configuration path and post-environment-expansion values. Secret-like fields such as passwords,
+tokens, API keys, authorization values, credentials, and private keys are recursively replaced with
+`<redacted>`. The route is an admin `/v1/*` endpoint and therefore uses the same
+`CALL_BAXTER_API_KEY` protection as the other control-plane reads when admin authentication is
+enabled. Daemon startup logs also state the resolved config path without dumping secret values.
 
 `POST /v1/reload` rereads the original YAML configuration file. It validates plugins and the complete rule set, reconciles schedules transactionally, disables removed schedules, and only then swaps the live runtime state. Invalid or duplicate rules return an error and leave the current runtime active.
 

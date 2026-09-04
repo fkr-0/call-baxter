@@ -224,6 +224,15 @@ def test_http_runtime_client_maps_endpoints() -> None:
         seen.append((request.method, request.url.path, query or None))
         if request.url.path == "/v1/health":
             return httpx.Response(200, json={"ok": True})
+        if request.url.path == "/v1/config":
+            return httpx.Response(
+                200,
+                json={
+                    "config_path": "/srv/config/call-baxter.yml",
+                    "redacted": True,
+                    "config": {"plugins": []},
+                },
+            )
         if request.url.path == "/v1/plugins":
             return httpx.Response(200, json={"items": ["call_baxter.plugins.system"]})
         if request.url.path == "/v1/rules":
@@ -314,6 +323,11 @@ def test_http_runtime_client_maps_endpoints() -> None:
     action = ActionInvocation(kind="wordpress.create_post", args={"title": "T", "content_html": "<p>x</p>"})
 
     assert client.health() == {"ok": True}
+    assert client.config() == {
+        "config_path": "/srv/config/call-baxter.yml",
+        "redacted": True,
+        "config": {"plugins": []},
+    }
     assert client.reload() == {"reloaded": True}
     assert client.list_plugins() == ["call_baxter.plugins.system"]
     assert client.list_rules() == [{"id": "r1"}]

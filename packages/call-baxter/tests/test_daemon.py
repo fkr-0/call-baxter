@@ -86,11 +86,58 @@ def test_lifespan_logs_optional_service_setup_state(
         pass
 
     messages = [record.getMessage() for record in caplog.records]
-    assert any('Call Baxter runtime setup succeeded' in message for message in messages)
+    setup = next(message for message in messages if 'Call Baxter runtime setup succeeded' in message)
+    assert f'config={config_path.resolve()}' in setup
     assert any('Background scheduler setup state: enabled=False' in message for message in messages)
     assert any('Background scheduler setup disabled' in message for message in messages)
     assert any('Automatic config reload setup state: enabled=False' in message for message in messages)
     assert any('Automatic config reload setup disabled' in message for message in messages)
+
+
+def test_daemon_exposes_redacted_admin_config_endpoint(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setenv('CALL_BAXTER_API_KEY', 'daemon-admin-secret')
+    rules_dir = tmp_path / 'rules.d'
+    rules_dir.mkdir()
+    config_path = tmp_path / 'config.yml'
+    config_path.write_text(
+        '\n'.join(
+            [
+                'plugins: []',
+                'plugin_config:',
+                '  example.plugin:',
+                '    bot_token: 123456:telegram-secret',
+                '    nested:',
+                '      password: wp-secret',
+                '      username: operator',
+                f'rules_dir: {rules_dir}',
+                'schedules: []',
+            ]
+        ),
+        encoding='utf-8',
+    )
+    app = create_app(str(config_path), str(tmp_path / 'cb.db'))
+    client = TestClient(app)
+
+    unauthenticated = client.get('/v1/config')
+    assert unauthenticated.status_code == 401
+
+    response = client.get(
+        '/v1/config',
+        headers={'Authorization': 'Bearer daemon-admin-secret'},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload['config_path'] == str(config_path.resolve())
+    assert payload['redacted'] is True
+    example = payload['config']['plugin_config']['example.plugin']
+    assert example['bot_token'] == '<redacted>'
+    assert example['nested']['password'] == '<redacted>'
+    assert example['nested']['username'] == 'operator'
+    assert 'telegram-secret' not in response.text
+    assert 'wp-secret' not in response.text
 
 
 def test_daemon_exposes_health_and_ingress(tmp_path: Path) -> None:

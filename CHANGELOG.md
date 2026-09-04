@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Replaced the monolithic Pydantic-settings-generated `cb` command model with a thin standard
+  `argparse` shell and focused command modules. Bare `cb` and incomplete command groups now show
+  useful help, required local configuration is reported as one actionable CLI error, remote daemon
+  mode no longer requires a dummy local config path, and runtime/config/plugin failures no longer
+  spill Pydantic validation dumps or Python tracebacks at the operator boundary.
+- Added concise positional forms for event publication, action execution, ingress invocation, and
+  poller runs while retaining the previous flag spellings for compatibility. Telegram-specific
+  event reingestion now lives under `cb telegram reingest`; the previous
+  `cb events reingest-telegram` command remains as a compatibility alias implemented by the
+  Telegram CLI extension rather than generic event code.
+- Added `cb config show` and authenticated `GET /v1/config` operator introspection for the active
+  effective runtime configuration. The view includes the resolved config path and expanded values
+  while recursively redacting secret-like fields; daemon startup now also logs the selected config
+  path without dumping credentials.
+
 ## [0.7.7] - 2026-09-04
 
 ### Added

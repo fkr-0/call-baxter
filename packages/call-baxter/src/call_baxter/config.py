@@ -61,6 +61,38 @@ class RuntimeFileConfig(BaseModel):
         return specs
 
 _ENV_PATTERN = re.compile(r'\$\{([^}:]+)(?::-([^}]*))?\}')
+_SENSITIVE_CONFIG_KEY_PARTS = (
+    'password',
+    'passwd',
+    'secret',
+    'token',
+    'api_key',
+    'apikey',
+    'authorization',
+    'credential',
+    'private_key',
+)
+
+
+def operator_config_view(config: RuntimeFileConfig) -> dict[str, Any]:
+    """Return the effective runtime config with secret-like values redacted."""
+    return {
+        'config_path': config.config_path,
+        'redacted': True,
+        'config': _redact_config(config.model_dump(mode='json')),
+    }
+
+
+def _redact_config(value: Any, *, key: str | None = None) -> Any:
+    if key is not None:
+        normalized = key.casefold().replace('-', '_')
+        if any(part in normalized for part in _SENSITIVE_CONFIG_KEY_PARTS):
+            return '<redacted>'
+    if isinstance(value, dict):
+        return {str(item_key): _redact_config(item, key=str(item_key)) for item_key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_config(item) for item in value]
+    return value
 
 
 def _expand_env(value: Any) -> Any:

@@ -1,0 +1,1 @@
+"""Plugin-specific CLI extensions."""
