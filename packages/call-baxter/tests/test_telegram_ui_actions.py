@@ -213,14 +213,97 @@ def test_fake_telegram_records_ui_action_scenarios() -> None:
     assert answered["callback_query_id"] == "cbq-1"
 
 
+def test_extended_message_mutation_actions_call_telegram_api(monkeypatch) -> None:
+    api = FakeTelegramApi()
+    monkeypatch.setattr(telegram, "_build_api", lambda _config: api)
+
+    photo = telegram._make_send_photo_executor({})(
+        ActionInvocation(
+            kind="telegram.send_photo",
+            args={
+                "chat_id": 123,
+                "filename": "status.jpg",
+                "data": "\x00\xffphoto",
+                "caption": "status",
+            },
+        ),
+        object(),
+    )
+    document = telegram._make_send_document_executor({})(
+        ActionInvocation(
+            kind="telegram.send_document",
+            args={
+                "chat_id": 123,
+                "filename": "report.bin",
+                "data": "\x01\xfe-document",
+            },
+        ),
+        object(),
+    )
+    reaction = telegram._make_set_message_reaction_executor({})(
+        ActionInvocation(
+            kind="telegram.set_message_reaction",
+            args={"chat_id": 123, "message_id": 77, "emoji": "👍", "is_big": True},
+        ),
+        object(),
+    )
+    deleted = telegram._make_delete_message_executor({})(
+        ActionInvocation(
+            kind="telegram.delete_message",
+            args={"chat_id": 123, "message_id": 78},
+        ),
+        object(),
+    )
+    pinned = telegram._make_pin_chat_message_executor({})(
+        ActionInvocation(
+            kind="telegram.pin_chat_message",
+            args={"chat_id": 123, "message_id": 79, "disable_notification": True},
+        ),
+        object(),
+    )
+    unpinned = telegram._make_unpin_chat_message_executor({})(
+        ActionInvocation(
+            kind="telegram.unpin_chat_message",
+            args={"chat_id": 123, "message_id": 79},
+        ),
+        object(),
+    )
+
+    assert photo.code == "telegram.send_photo"
+    assert document.code == "telegram.send_document"
+    assert reaction.code == "telegram.set_message_reaction"
+    assert deleted.code == "telegram.delete_message"
+    assert pinned.code == "telegram.pin_chat_message"
+    assert unpinned.code == "telegram.unpin_chat_message"
+    assert api.sent_photos[0]["photo"] == b"\x00\xffphoto"
+    assert api.sent_documents[0]["document"] == b"\x01\xfe-document"
+    assert api.reactions == [
+        {"chat_id": 123, "message_id": 77, "emoji": "👍", "is_big": True}
+    ]
+    assert api.deleted_messages == [{"chat_id": 123, "message_id": 78}]
+    assert api.pinned_messages == [
+        {"chat_id": 123, "message_id": 79, "disable_notification": True}
+    ]
+    assert api.unpinned_messages == [{"chat_id": 123, "message_id": 79}]
+
+
 def test_structured_interaction_actions_are_registered_for_rule_use() -> None:
     registry = Registry()
     telegram.register(registry, {"api_factory": "call_baxter.testing.fake_telegram:FakeTelegramApi"})
 
     assert {
+        "telegram.answer_callback_query",
+        "telegram.delete_message",
+        "telegram.edit_message_text",
+        "telegram.pin_chat_message",
         "telegram.request_decision",
         "telegram.request_confirmation",
+        "telegram.send_document",
+        "telegram.send_message",
+        "telegram.send_photo",
         "telegram.send_progress",
+        "telegram.set_message_reaction",
+        "telegram.unpin_chat_message",
         "telegram.update_progress",
     } <= set(registry.action_definitions)
     decision = registry.action_definitions["telegram.request_decision"]

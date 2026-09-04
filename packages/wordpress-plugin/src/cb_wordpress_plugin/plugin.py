@@ -71,7 +71,6 @@ def _create_post_definition() -> ActionDefinition:
                 ),
             ],
             optional=[
-                ContextFieldSpec(name="slug", type="string", description="Post slug"),
                 ContextFieldSpec(name="status", type="string", description="Post status"),
                 ContextFieldSpec(
                     name="featured_media_id", type="integer", description="Featured media id"
@@ -245,7 +244,6 @@ def _exec_create_post(action: ActionInvocation, config: dict[str, Any]) -> Actio
     post = client.create_post(
         title=str(action.args["title"]),
         content_html=str(action.args["content_html"]),
-        slug=action.args.get("slug"),
         status=str(action.args.get("status") or config.get("publish_status", "draft")),
         featured_media_id=action.args.get("featured_media_id"),
         categories=_to_int_list(action.args.get("categories")),

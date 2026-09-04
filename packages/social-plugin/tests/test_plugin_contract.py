@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import inspect
+from importlib.metadata import entry_points
+
 from call_baxter.models import ActionInvocation, ActionResult
 from call_baxter.registry import Registry
 
@@ -69,3 +72,17 @@ def test_required_hashtag_filter_is_shared() -> None:
     )
     assert result.code == "mastodon.skipped"
     assert result.outputs["reason"] == "required_hashtag_missing"
+
+
+def test_installed_entry_points_export_two_argument_register_contract() -> None:
+    installed = {
+        item.name: item
+        for item in entry_points(group="call_baxter.plugins")
+        if item.name in {"bluesky", "mastodon", "x"}
+    }
+
+    assert set(installed) == {"bluesky", "mastodon", "x"}
+    for name, item in installed.items():
+        register = item.load()
+        assert callable(register), name
+        assert list(inspect.signature(register).parameters)[:2] == ["registry", "config"]

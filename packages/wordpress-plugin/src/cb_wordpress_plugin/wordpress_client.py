@@ -197,16 +197,69 @@ class WordPressClient:
     ) -> list[WPPostResponse]:
         """Find posts by an exact stable slug, including non-public statuses."""
         endpoint = self._post_endpoint(post_type)
-        body = self._request_json(
-            "GET",
-            f"wp/v2/{endpoint}",
-            headers=self._auth_header(),
-            params={"slug": slug, "status": "any", "context": "edit", "per_page": 10},
-            timeout=15.0,
-        )
+        params = {"slug": slug, "status": "any", "context": "edit", "per_page": 10}
+        try:
+            body = self._request_json(
+                "GET",
+                f"wp/v2/{endpoint}",
+                headers=self._auth_header(),
+                params=params,
+                timeout=15.0,
+            )
+        except httpx.HTTPStatusError as exc:
+            if not self._is_invalid_any_status_response(exc.response):
+                raise
+            fallback_params = {key: value for key, value in params.items() if key != "status"}
+            body = self._list_posts_by_slug_with_context_fallback(endpoint, fallback_params)
         if not isinstance(body, list):
             raise TypeError(f"WordPress post lookup expected list, got {type(body).__name__}")
         return [WPPostResponse.model_validate(item) for item in body]
+
+    def _list_posts_by_slug_with_context_fallback(
+        self, endpoint: str, params: dict[str, Any]
+    ) -> Any:
+        try:
+            return self._request_json(
+                "GET",
+                f"wp/v2/{endpoint}",
+                headers=self._auth_header(),
+                params=params,
+                timeout=15.0,
+            )
+        except httpx.HTTPStatusError as exc:
+            if not self._is_forbidden_edit_context_response(exc.response):
+                raise
+            fallback_params = {key: value for key, value in params.items() if key != "context"}
+            return self._request_json(
+                "GET",
+                f"wp/v2/{endpoint}",
+                headers=self._auth_header(),
+                params=fallback_params,
+                timeout=15.0,
+            )
+
+    def _is_invalid_any_status_response(self, response: httpx.Response) -> bool:
+        if response.status_code != 400 or not self._is_json_response(response):
+            return False
+        try:
+            body = response.json()
+        except ValueError:
+            return False
+        if not isinstance(body, dict):
+            return False
+        if body.get("code") != "rest_invalid_param":
+            return False
+        params = body.get("data", {}).get("params", {})
+        return isinstance(params, dict) and "status" in params
+
+    def _is_forbidden_edit_context_response(self, response: httpx.Response) -> bool:
+        if response.status_code not in {401, 403} or not self._is_json_response(response):
+            return False
+        try:
+            body = response.json()
+        except ValueError:
+            return False
+        return isinstance(body, dict) and body.get("code") == "rest_forbidden_context"
 
     def list_tags_by_slug(self, slug: str) -> list[WPTermResponse]:
         headers = self._auth_header()

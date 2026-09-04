@@ -4,6 +4,7 @@ All notable changes to the coordinated Call Baxter release are documented in thi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the coordinated Python packages use the same release version.
 
+
 ## [Unreleased]
 
 ### Changed

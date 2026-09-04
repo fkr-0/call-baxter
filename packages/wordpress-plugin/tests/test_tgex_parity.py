@@ -252,6 +252,7 @@ def test_generic_create_post_and_upload_media_actions() -> None:
             payload = json.loads(request.read())
             assert payload["title"] == "Direct page"
             assert payload["author"] == 12
+            assert "slug" not in payload
             return httpx.Response(
                 201,
                 json={
@@ -295,6 +296,7 @@ def test_generic_create_post_and_upload_media_actions() -> None:
             args={
                 "title": "Direct page",
                 "content_html": "<p>Direct</p>",
+                "slug": "caller-supplied-slug-must-be-ignored",
                 "status": "publish",
             },
         ),

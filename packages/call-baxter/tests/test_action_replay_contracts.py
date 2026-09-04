@@ -48,12 +48,18 @@ def test_builtin_action_replay_contracts_are_explicit_and_fail_closed() -> None:
         "sonic_byte.play",
         "sonic_byte.render",
         "telegram.answer_callback_query",
+        "telegram.delete_message",
         "telegram.edit_message_text",
+        "telegram.pin_chat_message",
         "telegram.persist_update",
         "telegram.request_confirmation",
         "telegram.request_decision",
+        "telegram.send_document",
         "telegram.send_message",
+        "telegram.send_photo",
         "telegram.send_progress",
+        "telegram.set_message_reaction",
+        "telegram.unpin_chat_message",
         "telegram.update_progress",
         "zrok.run",
     }
@@ -118,11 +124,17 @@ def test_telegram_executor_authorization_identity_uses_bot_id_without_persisting
     )
     remote_mutations = {
         "telegram.answer_callback_query",
+        "telegram.delete_message",
         "telegram.edit_message_text",
+        "telegram.pin_chat_message",
         "telegram.request_confirmation",
         "telegram.request_decision",
+        "telegram.send_document",
         "telegram.send_message",
+        "telegram.send_photo",
         "telegram.send_progress",
+        "telegram.set_message_reaction",
+        "telegram.unpin_chat_message",
         "telegram.update_progress",
     }
     assert {

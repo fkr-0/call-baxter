@@ -5,8 +5,14 @@ class FakeTelegramApi:
     def __init__(self, *_args, **_kwargs) -> None:
         self.calls: list[dict[str, object]] = []
         self.sent_messages: list[dict[str, object]] = []
+        self.sent_photos: list[dict[str, object]] = []
+        self.sent_documents: list[dict[str, object]] = []
         self.edited_messages: list[dict[str, object]] = []
         self.answered_callbacks: list[dict[str, object]] = []
+        self.reactions: list[dict[str, object]] = []
+        self.deleted_messages: list[dict[str, object]] = []
+        self.pinned_messages: list[dict[str, object]] = []
+        self.unpinned_messages: list[dict[str, object]] = []
 
     def get_updates(self, *, offset=None, limit=100, timeout=0, allowed_updates=None):
         self.calls.append(
@@ -65,6 +71,55 @@ class FakeTelegramApi:
         if reply_markup is not None:
             result['reply_markup'] = reply_markup
         return result
+
+    def send_photo(self, chat_id, photo, filename, caption=None):
+        call = {
+            'chat_id': chat_id,
+            'photo': photo,
+            'filename': filename,
+            'caption': caption,
+        }
+        self.sent_photos.append(call)
+        return {'message_id': 1001, 'chat': {'id': chat_id}, **call}
+
+    def send_document(self, chat_id, document, filename, caption=None):
+        call = {
+            'chat_id': chat_id,
+            'document': document,
+            'filename': filename,
+            'caption': caption,
+        }
+        self.sent_documents.append(call)
+        return {'message_id': 1002, 'chat': {'id': chat_id}, **call}
+
+    def set_message_reaction(self, chat_id, message_id, emoji, is_big=False):
+        call = {
+            'chat_id': chat_id,
+            'message_id': message_id,
+            'emoji': emoji,
+            'is_big': is_big,
+        }
+        self.reactions.append(call)
+        return call
+
+    def delete_message(self, chat_id, message_id):
+        call = {'chat_id': chat_id, 'message_id': message_id}
+        self.deleted_messages.append(call)
+        return call
+
+    def pin_chat_message(self, chat_id, message_id, disable_notification=False):
+        call = {
+            'chat_id': chat_id,
+            'message_id': message_id,
+            'disable_notification': disable_notification,
+        }
+        self.pinned_messages.append(call)
+        return call
+
+    def unpin_chat_message(self, chat_id, message_id):
+        call = {'chat_id': chat_id, 'message_id': message_id}
+        self.unpinned_messages.append(call)
+        return call
 
     def answer_callback_query(self, callback_query_id, text=None, show_alert=False):
         call = {

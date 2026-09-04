@@ -1,4 +1,4 @@
-# Telegram plugin sketch
+# Telegram plugin
 
 The Telegram plugin in this scaffold contributes:
 
@@ -12,14 +12,79 @@ The Telegram plugin in this scaffold contributes:
   - `telegram.callback_query.new`
   - `telegram.media.present`
   - `telegram.message.reaction`
-- action definitions:
-  - `telegram.send_message`
-  - `telegram.answer_callback_query`
-  - `telegram.persist_update`
+- action definitions: 14 total; see the complete catalog below
 - ingress adapter:
   - `telegram.update`
 - poller:
   - `telegram.updates`
+
+## Supported actions: complete catalog
+
+The Telegram plugin currently registers **14 actions**. This list is intended to be
+the authoritative enumeration of the supported Call Baxter Telegram action surface.
+
+### Messaging and media
+
+| Action | Purpose | Required args | Optional args |
+| --- | --- | --- | --- |
+| `telegram.send_message` | Send a text message. Also serves as the normal **reply/respond** action. | `chat_id`, `text` | `reply_to_message_id`, `reply_markup` |
+| `telegram.send_photo` | Upload and send a photo. | `chat_id`, `filename`, `data` | `caption` |
+| `telegram.send_document` | Upload and send a document. | `chat_id`, `filename`, `data` | `caption` |
+
+For `telegram.send_photo` and `telegram.send_document`, `data` is a latin-1 string
+whose code points represent the original byte values. This matches the binary-string
+convention used by other Call Baxter plugin actions.
+
+There is no separate reply action because a Telegram reply is a normal
+`telegram.send_message` with `reply_to_message_id` set:
+
+```yaml
+- kind: telegram.send_message
+  args:
+    chat_id: "{{ event.attrs.chat_id }}"
+    reply_to_message_id: "{{ event.attrs.message_id }}"
+    text: "Received."
+```
+
+### Message mutation and moderation
+
+| Action | Purpose | Required args | Optional args |
+| --- | --- | --- | --- |
+| `telegram.edit_message_text` | Edit a bot-authored text message in place. | `chat_id`, `message_id`, `text` | `reply_markup` |
+| `telegram.set_message_reaction` | Set an emoji reaction on a message. | `chat_id`, `message_id`, `emoji` | `is_big` |
+| `telegram.delete_message` | Delete a message when the bot has permission. | `chat_id`, `message_id` | — |
+| `telegram.pin_chat_message` | Pin a message when the bot has permission. | `chat_id`, `message_id` | `disable_notification` |
+| `telegram.unpin_chat_message` | Unpin a specific message. | `chat_id`, `message_id` | — |
+
+Example reaction rule action:
+
+```yaml
+- kind: telegram.set_message_reaction
+  args:
+    chat_id: "{{ event.attrs.chat_id }}"
+    message_id: "{{ event.attrs.message_id }}"
+    emoji: "👍"
+```
+
+### Callback and structured operator interaction
+
+| Action | Purpose | Required args | Optional args |
+| --- | --- | --- | --- |
+| `telegram.answer_callback_query` | Acknowledge/respond to an inline-keyboard callback query. | `callback_query_id` | `text`, `show_alert` |
+| `telegram.request_decision` | Send a deterministic multi-option decision prompt with inline buttons. | `chat_id`, `text`, `correlation_id`, `source`, `options` | `timeout_seconds`, `default_action`, `reply_to_message_id` |
+| `telegram.request_confirmation` | Send an auditable approve/reject confirmation prompt. | `chat_id`, `text`, `correlation_id`, `source` | `timeout_seconds`, `default_action`, `approve_label`, `reject_label`, `reply_to_message_id` |
+| `telegram.send_progress` | Send a structured progress/phase tracker message. | `chat_id`, `title`, `phases`, `current_phase` | `status`, `detail`, `reply_to_message_id` |
+| `telegram.update_progress` | Update an existing structured progress tracker in place. | `chat_id`, `message_id`, `title`, `phases`, `current_phase` | `status`, `detail` |
+
+### Projection/storage
+
+| Action | Purpose | Required args | Optional args |
+| --- | --- | --- | --- |
+| `telegram.persist_update` | Persist a raw Telegram update into the `tg-agent-cli` projection database. | `database_url`, `update` | `bot_ref`, `source`, `bot_token`, `api_base`, `media_storage_mode`, `media_base_dir` |
+
+The first 13 actions above mutate Telegram remotely and therefore use Call Baxter's
+external/non-idempotent action execution contract. `telegram.persist_update` is a
+projection/storage action and has a separate execution contract.
 
 ## Why this matters
 
@@ -91,7 +156,8 @@ Good fits for the generic runtime:
 - webhook ingestion of raw Telegram updates
 - `getUpdates` polling through the Telegram poller
 - normalization of updates into events
-- outbound actions like `sendMessage` and `answerCallbackQuery`
+- outbound messaging, replies, media, reactions, edits, deletion, pinning, callbacks,
+  confirmations, decisions, and progress/status messages
 - YAML rules reacting to normalized message or callback-query events
 
 Still valuable as a source-specific projection when needed:

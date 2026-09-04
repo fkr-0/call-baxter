@@ -53,6 +53,12 @@ def register(registry: Registry, config: dict[str, Any] | None = None) -> None:
         registry.add_event_type(definition)
     remote_actions = (
         (_send_message_definition(), _make_send_message_executor(cfg)),
+        (_send_photo_definition(), _make_send_photo_executor(cfg)),
+        (_send_document_definition(), _make_send_document_executor(cfg)),
+        (_set_message_reaction_definition(), _make_set_message_reaction_executor(cfg)),
+        (_delete_message_definition(), _make_delete_message_executor(cfg)),
+        (_pin_chat_message_definition(), _make_pin_chat_message_executor(cfg)),
+        (_unpin_chat_message_definition(), _make_unpin_chat_message_executor(cfg)),
         (_edit_message_definition(), _make_edit_message_executor(cfg)),
         (_answer_callback_definition(), _make_answer_callback_executor(cfg)),
         (_decision_request_definition(), _make_decision_request_executor(cfg)),
@@ -237,6 +243,99 @@ def _send_message_definition() -> ActionDefinition:
                 ContextFieldSpec(name='reply_to_message_id', type='integer', description='Optional reply target'),
                 ContextFieldSpec(name='reply_markup', type='json_object', description='InlineKeyboardMarkup or ReplyKeyboardMarkup object or JSON object string'),
             ],
+        ),
+    )
+
+
+def _send_photo_definition() -> ActionDefinition:
+    return ActionDefinition(
+        kind='telegram.send_photo',
+        description='Send a photo upload through the Telegram Bot API',
+        expects=ContextSpec(
+            required=[
+                ContextFieldSpec(name='chat_id', type='integer', description='Target chat id'),
+                ContextFieldSpec(name='filename', type='string', description='Photo filename'),
+                ContextFieldSpec(name='data', type='string', description='Photo bytes encoded as a latin-1 string'),
+            ],
+            optional=[ContextFieldSpec(name='caption', type='string', description='Optional photo caption')],
+        ),
+    )
+
+
+def _send_document_definition() -> ActionDefinition:
+    return ActionDefinition(
+        kind='telegram.send_document',
+        description='Send a document upload through the Telegram Bot API',
+        expects=ContextSpec(
+            required=[
+                ContextFieldSpec(name='chat_id', type='integer', description='Target chat id'),
+                ContextFieldSpec(name='filename', type='string', description='Document filename'),
+                ContextFieldSpec(name='data', type='string', description='Document bytes encoded as a latin-1 string'),
+            ],
+            optional=[ContextFieldSpec(name='caption', type='string', description='Optional document caption')],
+        ),
+    )
+
+
+def _set_message_reaction_definition() -> ActionDefinition:
+    return ActionDefinition(
+        kind='telegram.set_message_reaction',
+        description='Set an emoji reaction on a Telegram message',
+        expects=ContextSpec(
+            required=[
+                ContextFieldSpec(name='chat_id', type='integer', description='Target chat id'),
+                ContextFieldSpec(name='message_id', type='integer', description='Target message id'),
+                ContextFieldSpec(name='emoji', type='string', description='Reaction emoji'),
+            ],
+            optional=[ContextFieldSpec(name='is_big', type='boolean', description='Use the large reaction animation')],
+        ),
+    )
+
+
+def _delete_message_definition() -> ActionDefinition:
+    return ActionDefinition(
+        kind='telegram.delete_message',
+        description='Delete a Telegram message when the bot has permission',
+        expects=ContextSpec(
+            required=[
+                ContextFieldSpec(name='chat_id', type='integer', description='Target chat id'),
+                ContextFieldSpec(name='message_id', type='integer', description='Target message id'),
+            ],
+            optional=[],
+        ),
+    )
+
+
+def _pin_chat_message_definition() -> ActionDefinition:
+    return ActionDefinition(
+        kind='telegram.pin_chat_message',
+        description='Pin a Telegram message in a chat when the bot has permission',
+        expects=ContextSpec(
+            required=[
+                ContextFieldSpec(name='chat_id', type='integer', description='Target chat id'),
+                ContextFieldSpec(name='message_id', type='integer', description='Target message id'),
+            ],
+            optional=[
+                ContextFieldSpec(
+                    name='disable_notification',
+                    type='boolean',
+                    description='Pin silently without notifying chat members',
+                )
+            ],
+        ),
+    )
+
+
+def _unpin_chat_message_definition() -> ActionDefinition:
+    return ActionDefinition(
+        kind='telegram.unpin_chat_message',
+        description='Unpin a Telegram message in a chat when the bot has permission',
+        expects=ContextSpec(
+            required=[
+                ContextFieldSpec(name='chat_id', type='integer', description='Target chat id'),
+                ContextFieldSpec(name='message_id', type='integer', description='Target message id'),
+            ],
+            optional=[],
         ),
     )
 
@@ -509,6 +608,118 @@ def _make_send_message_executor(config: dict[str, Any]):
                 reply_markup=action.args.get('reply_markup'),
             )
             return ActionResult(ok=True, code='telegram.send_message', outputs={'payload': result})
+        finally:
+            _close_api(api)
+
+    return executor
+
+
+def _latin1_bytes(value: Any, *, field: str) -> bytes:
+    if isinstance(value, bytes):
+        return value
+    if not isinstance(value, str):
+        raise ValueError(f'{field} must be bytes or a latin-1 string')
+    try:
+        return value.encode('latin-1')
+    except UnicodeEncodeError as exc:
+        raise ValueError(f'{field} must contain only latin-1 byte values') from exc
+
+
+def _make_send_photo_executor(config: dict[str, Any]):
+    def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
+        api = _build_api(config)
+        try:
+            result = api.send_photo(
+                int(action.args['chat_id']),
+                _latin1_bytes(action.args['data'], field='telegram.send_photo data'),
+                str(action.args['filename']),
+                caption=str(action.args['caption']) if action.args.get('caption') is not None else None,
+            )
+            return ActionResult(ok=True, code='telegram.send_photo', outputs={'payload': result})
+        finally:
+            _close_api(api)
+
+    return executor
+
+
+def _make_send_document_executor(config: dict[str, Any]):
+    def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
+        api = _build_api(config)
+        try:
+            result = api.send_document(
+                int(action.args['chat_id']),
+                _latin1_bytes(action.args['data'], field='telegram.send_document data'),
+                str(action.args['filename']),
+                caption=str(action.args['caption']) if action.args.get('caption') is not None else None,
+            )
+            return ActionResult(ok=True, code='telegram.send_document', outputs={'payload': result})
+        finally:
+            _close_api(api)
+
+    return executor
+
+
+def _make_set_message_reaction_executor(config: dict[str, Any]):
+    def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
+        api = _build_api(config)
+        try:
+            result = api.set_message_reaction(
+                int(action.args['chat_id']),
+                int(action.args['message_id']),
+                str(action.args['emoji']),
+                is_big=bool(action.args.get('is_big', False)),
+            )
+            return ActionResult(
+                ok=True,
+                code='telegram.set_message_reaction',
+                outputs={'payload': result},
+            )
+        finally:
+            _close_api(api)
+
+    return executor
+
+
+def _make_delete_message_executor(config: dict[str, Any]):
+    def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
+        api = _build_api(config)
+        try:
+            result = api.delete_message(
+                int(action.args['chat_id']),
+                int(action.args['message_id']),
+            )
+            return ActionResult(ok=True, code='telegram.delete_message', outputs={'payload': result})
+        finally:
+            _close_api(api)
+
+    return executor
+
+
+def _make_pin_chat_message_executor(config: dict[str, Any]):
+    def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
+        api = _build_api(config)
+        try:
+            result = api.pin_chat_message(
+                int(action.args['chat_id']),
+                int(action.args['message_id']),
+                disable_notification=bool(action.args.get('disable_notification', False)),
+            )
+            return ActionResult(ok=True, code='telegram.pin_chat_message', outputs={'payload': result})
+        finally:
+            _close_api(api)
+
+    return executor
+
+
+def _make_unpin_chat_message_executor(config: dict[str, Any]):
+    def executor(action: ActionInvocation, _runtime: object) -> ActionResult:
+        api = _build_api(config)
+        try:
+            result = api.unpin_chat_message(
+                int(action.args['chat_id']),
+                int(action.args['message_id']),
+            )
+            return ActionResult(ok=True, code='telegram.unpin_chat_message', outputs={'payload': result})
         finally:
             _close_api(api)
 
