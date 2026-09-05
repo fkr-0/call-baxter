@@ -1,0 +1,60 @@
+{
+  "payload": {
+    "version": "action-evidence-fingerprint/1",
+    "event": {
+      "ref": "evt:42",
+      "source": "fixture",
+      "kind": "demo.é",
+      "subject_ref": null,
+      "occurred_at": "2026-09-05T08:00:00+00:00",
+      "attrs": {"nested": {"z": [true, null, "Grüße 🧪"]}, "counter": 7},
+      "raw_ref": "raw:α",
+      "trace_id": "trace-1",
+      "cancel_propagation": false,
+      "received_at": "2026-09-05T08:00:01+00:00",
+      "rule_set_fingerprint": "rules:abc",
+      "policy_evaluator_version": "policy/1"
+    },
+    "policy_outcome": {
+      "rule_id": "rule-a",
+      "outcome": "selected",
+      "details": {"winner": true, "reasons": ["α", "β"]},
+      "decision_input": {"key": null, "limit": 3, "enabled": true}
+    },
+    "action": {
+      "ref": "act:99",
+      "kind": "audit.log",
+      "subject_ref": "subject:世界",
+      "args": {"message": "Grüße", "flags": [true, false, null]},
+      "status": "success",
+      "result": {"ok": true, "outputs": {"count": 2, "items": ["x", "🧪"]}},
+      "error": null,
+      "event_ref": "evt:42",
+      "rule_id": "rule-a",
+      "action_chain_ref": "act:99",
+      "rule_action_index": 0,
+      "execution_provenance": {
+        "version": "action-execution-provenance/1",
+        "authorization": {
+          "kind": "selected_rule_policy",
+          "event_ref": "evt:42",
+          "rule_id": "rule-a",
+          "rule_set_fingerprint": "rules:abc",
+          "policy_evaluator_version": "policy/1",
+          "executor_authorization_scope": "runtime_local",
+          "executor_authorization_identity": null
+        },
+        "executor_contract": {
+          "version": "action-executor-contract/1",
+          "replay_safety": "pure_read_only",
+          "side_effect_scope": "none",
+          "authorization_scope": "runtime_local",
+          "idempotency": "not_required",
+          "retry_safety": "safe"
+        },
+        "idempotency_identity": null
+      }
+    }
+  },
+  "expected_fingerprint": "action-evidence-fingerprint/1:sha256:40e4a2e37f95ec431eb4f123ae628550ee3d536c531d462aafe0df5bd1bf8ace"
+}

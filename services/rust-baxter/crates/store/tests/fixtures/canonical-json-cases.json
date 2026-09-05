@@ -1,0 +1,32 @@
+[
+  {
+    "name": "nested",
+    "input": {"z": [3, {"b": true, "a": null}], "a": {"y": "x", "n": -42}},
+    "expected_canonical": "{\"a\":{\"n\":-42,\"y\":\"x\"},\"z\":[3,{\"a\":null,\"b\":true}]}",
+    "expected_sha256": "28f33d986c183099304a49d4f31c6e9a48557c9c1534d1db740fc22f9336ce72"
+  },
+  {
+    "name": "unicode-and-controls",
+    "input": {"emoji": "🧪", "greeting": "Grüße 世界", "control": "line\n\t\u0001"},
+    "expected_canonical": "{\"control\":\"line\\n\\t\\u0001\",\"emoji\":\"🧪\",\"greeting\":\"Grüße 世界\"}",
+    "expected_sha256": "d61e2253b515ee3bde8d6c18014de01b60df7acde39cb26443188b8029e190bd"
+  },
+  {
+    "name": "booleans-null-arrays-and-integer-bounds",
+    "input": {"false": false, "null": null, "true": true, "array": [null, true, false, "x", 0, -1, 18446744073709551615]},
+    "expected_canonical": "{\"array\":[null,true,false,\"x\",0,-1,18446744073709551615],\"false\":false,\"null\":null,\"true\":true}",
+    "expected_sha256": "9dabc4f53bda2cab86ac5462eec24dbc0d31477025cfbba7393a7f0b446038c0"
+  },
+  {
+    "name": "unicode-key-ordering",
+    "input": {"β": 2, "a": 1, "ä": 3, "A": 4},
+    "expected_canonical": "{\"A\":4,\"a\":1,\"ä\":3,\"β\":2}",
+    "expected_sha256": "161688b51a6b55f84b168c60b548ad901b23bb2276482e7ebdbb1a5202b635ee"
+  },
+  {
+    "name": "unicode-boundaries-and-unescaped-separators",
+    "input": {"supplementary": "😀", "line_sep": " ", "paragraph_sep": " ", "del": "", "slash": "</script>", "keys": {"": 1, "𐀀": 2, "😀": 3}},
+    "expected_canonical": "{\"del\":\"\",\"keys\":{\"\":1,\"𐀀\":2,\"😀\":3},\"line_sep\":\" \",\"paragraph_sep\":\" \",\"slash\":\"</script>\",\"supplementary\":\"😀\"}",
+    "expected_sha256": "2b1299bbb3330110a804daa9bb5d88edede99791b0fa46f0a9d5629e5766a791"
+  }
+]
