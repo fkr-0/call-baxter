@@ -30,7 +30,9 @@ fn write_sorted_json(value: &Value, output: &mut String) {
         Value::Null => output.push_str("null"),
         Value::Bool(value) => output.push_str(if *value { "true" } else { "false" }),
         Value::Number(value) => output.push_str(&value.to_string()),
-        Value::String(value) => output.push_str(&serde_json::to_string(value).expect("string JSON")),
+        Value::String(value) => {
+            output.push_str(&serde_json::to_string(value).expect("string JSON"))
+        }
         Value::Array(values) => {
             output.push('[');
             for (index, value) in values.iter().enumerate() {
@@ -61,7 +63,7 @@ fn write_sorted_json(value: &Value, output: &mut String) {
 pub fn rule_set_fingerprint(rules: &[RuleSpec]) -> Result<String, serde_json::Error> {
     let normalized = ordered_rules(rules)
         .into_iter()
-        .map(|rule| serde_json::to_value(rule))
+        .map(serde_json::to_value)
         .collect::<Result<Vec<_>, _>>()?;
     let mut canonical = String::new();
     write_sorted_json(&Value::Array(normalized), &mut canonical);

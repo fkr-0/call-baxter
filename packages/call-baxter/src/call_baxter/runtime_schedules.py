@@ -16,6 +16,8 @@ from .store.db import Database
 
 SCHEDULER_WRITER_ENV = "CALL_BAXTER_SCHEDULER_WRITER"
 SCHEDULER_WRITERS = frozenset({"python", "rust"})
+RUST_SCHEDULER_CUTOVER_ACK_ENV = "CALL_BAXTER_RUST_SCHEDULER_CUTOVER_ACK"
+RUST_SCHEDULER_CUTOVER_ACK = "rust-baxter-scheduler-cutover/1"
 
 
 class SchedulerWriterDelegated(RuntimeError):
@@ -31,6 +33,11 @@ def scheduler_writer_mode() -> str:
     if value not in SCHEDULER_WRITERS:
         expected = ", ".join(sorted(SCHEDULER_WRITERS))
         raise ValueError(f"{SCHEDULER_WRITER_ENV} must be one of: {expected}")
+    if value == "rust" and os.getenv(RUST_SCHEDULER_CUTOVER_ACK_ENV) != RUST_SCHEDULER_CUTOVER_ACK:
+        raise ValueError(
+            f"{SCHEDULER_WRITER_ENV}=rust requires explicit "
+            f"{RUST_SCHEDULER_CUTOVER_ACK_ENV}={RUST_SCHEDULER_CUTOVER_ACK}"
+        )
     return value
 
 
@@ -109,6 +116,10 @@ class ScheduleManager:
     @property
     def python_writer_enabled(self) -> bool:
         return self.writer_mode == "python"
+
+    @property
+    def cutover_ack(self) -> str | None:
+        return RUST_SCHEDULER_CUTOVER_ACK if self.writer_mode == "rust" else None
 
     @property
     def writer_lock_path(self) -> Path | None:

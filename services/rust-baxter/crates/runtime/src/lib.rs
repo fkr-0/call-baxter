@@ -13,8 +13,8 @@ mod writer_lock;
 
 pub use error::{Result, RuntimeError};
 pub use eventbus::{
-    DesiredSchedule, EventBusAdapter, HttpEventBusAdapter, RetentionProjection,
-    SCHEDULER_PROJECTION_SCHEMA, SchedulerProjection,
+    DesiredSchedule, EventBusAdapter, HttpEventBusAdapter, RUST_SCHEDULER_CUTOVER_ACK,
+    RetentionProjection, SCHEDULER_PROJECTION_SCHEMA, SchedulerProjection,
 };
 pub use service::{SchedulerRuntime, TickReport};
 pub use sqlite::{SqliteSchedulerStore, SystemClock};

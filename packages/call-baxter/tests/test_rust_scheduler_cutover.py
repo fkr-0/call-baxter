@@ -9,6 +9,8 @@ from call_baxter.config import RuntimeFileConfig
 from call_baxter.daemon.app import create_app
 from call_baxter.runtime import build_runtime
 from call_baxter.runtime_schedules import (
+    RUST_SCHEDULER_CUTOVER_ACK,
+    RUST_SCHEDULER_CUTOVER_ACK_ENV,
     SchedulerWriterConflict,
     SchedulerWriterDelegated,
     exclusive_scheduler_writer_lock,
@@ -48,6 +50,7 @@ def test_rust_writer_mode_keeps_python_scheduler_read_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CALL_BAXTER_SCHEDULER_WRITER", "rust")
+    monkeypatch.setenv(RUST_SCHEDULER_CUTOVER_ACK_ENV, RUST_SCHEDULER_CUTOVER_ACK)
     config_path = _config(tmp_path)
     runtime = build_runtime(
         RuntimeFileConfig.load(config_path), database_url=tmp_path / "state.db"
@@ -73,6 +76,7 @@ def test_daemon_exposes_rust_projection_and_blocks_manual_python_scheduler_write
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CALL_BAXTER_SCHEDULER_WRITER", "rust")
+    monkeypatch.setenv(RUST_SCHEDULER_CUTOVER_ACK_ENV, RUST_SCHEDULER_CUTOVER_ACK)
     monkeypatch.setenv("CALL_BAXTER_SCHEDULER_ENABLED", "true")
     monkeypatch.setenv("CALL_BAXTER_CONFIG_RELOAD_ENABLED", "false")
     config_path = _config(tmp_path)
@@ -84,6 +88,7 @@ def test_daemon_exposes_rust_projection_and_blocks_manual_python_scheduler_write
         payload = projection.json()
         assert payload["schema"] == "call-baxter-scheduler-projection/1"
         assert payload["scheduler_writer"] == "rust"
+        assert payload["cutover_ack"] == RUST_SCHEDULER_CUTOVER_ACK
         assert payload["schedules"] == [
             {
                 "name": "heartbeat",
@@ -104,3 +109,16 @@ def test_daemon_exposes_rust_projection_and_blocks_manual_python_scheduler_write
         assert client.post("/v1/schedules/run-due").status_code == 409
 
     assert app.state.runtime.db.list_schedules() == []
+
+
+def test_rust_writer_mode_requires_explicit_versioned_cutover_ack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CALL_BAXTER_SCHEDULER_WRITER", "rust")
+    monkeypatch.delenv(RUST_SCHEDULER_CUTOVER_ACK_ENV, raising=False)
+    config_path = _config(tmp_path)
+
+    with pytest.raises(ValueError, match=RUST_SCHEDULER_CUTOVER_ACK_ENV):
+        build_runtime(
+            RuntimeFileConfig.load(config_path), database_url=tmp_path / "state.db"
+        )

@@ -48,8 +48,8 @@ fn followup_args_render_against_parent_but_subject_ref_remains_literal() {
             .unwrap(),
     };
     let variables = Map::from_iter([("label".into(), json!("fixture-label"))]);
-    let rendered = render_action_invocation(&followup(), &event(), Some(&result), Some(&variables))
-        .unwrap();
+    let rendered =
+        render_action_invocation(&followup(), &event(), Some(&result), Some(&variables)).unwrap();
     assert_eq!(
         serde_json::Value::Object(rendered.args),
         json!({

@@ -25,12 +25,15 @@ Call Baxter schema-v9 file accepted by the read-only compatibility inspector.
 
 ## Safety properties
 
-- `CALL_BAXTER_SCHEDULER_WRITER=rust` makes Python keep schedule configuration in memory but prevents
-  Python schedule reconciliation, due execution, retention execution, and manual scheduler writes.
+- `CALL_BAXTER_SCHEDULER_WRITER=rust` is accepted only together with the explicit versioned
+  `CALL_BAXTER_RUST_SCHEDULER_CUTOVER_ACK=rust-baxter-scheduler-cutover/1`. This prevents an
+  accidental environment-only ownership flip. In that acknowledged mode Python keeps schedule
+  configuration in memory but prevents schedule reconciliation, due execution, retention execution,
+  and manual scheduler writes.
 - Python and Rust use the same `<database>.scheduler-writer.lock` advisory lock.
 - Rust holds that lock for its daemon lifetime. A standalone Rust tick also acquires the same lock.
-- Rust refuses startup unless Python advertises `scheduler_writer: rust` through
-  `/v1/runtime/scheduler-config`.
+- Rust refuses startup unless Python advertises both `scheduler_writer: rust` and
+  `cutover_ack: rust-baxter-scheduler-cutover/1` through `/v1/runtime/scheduler-config`.
 - Rust re-fetches the projection each tick. Changing Python back to `scheduler_writer: python` causes
   Rust to terminate instead of continuing with stale authority.
 - A poller invocation is one HTTP attempt. The adapter has no retry loop and HTTP redirects are
@@ -87,6 +90,7 @@ Set:
 
 ```sh
 export CALL_BAXTER_SCHEDULER_WRITER=rust
+export CALL_BAXTER_RUST_SCHEDULER_CUTOVER_ACK=rust-baxter-scheduler-cutover/1
 ```
 
 Start `call-baxterd` against the same configuration and database. Automatic config reload may remain
@@ -100,6 +104,7 @@ GET /v1/runtime/scheduler-config
 
 schema:            call-baxter-scheduler-projection/1
 scheduler_writer:  rust
+cutover_ack:        rust-baxter-scheduler-cutover/1
 retention.enabled: false
 ```
 
@@ -119,8 +124,9 @@ export RUST_BAXTER_EVENTBUS_TIMEOUT_SECONDS=120
 cargo run --locked -p rust-baxter-runtime
 ```
 
-Startup fails closed if the schema is incompatible, the projection still says `python`, retention is
-still enabled, or the scheduler writer lock is already held.
+Startup fails closed if the schema is incompatible, the projection does not carry the matching
+versioned cutover acknowledgement, the projection still says `python`, retention is still enabled,
+or the scheduler writer lock is already held.
 
 ### 4. Verify the live handover
 
@@ -166,6 +172,7 @@ intentionally replay all configured schedules immediately.
 
 | Symptom | Meaning / action |
 | --- | --- |
+| Rust rejects a missing/mismatched `cutover_ack` | the versioned ownership handoff was not explicitly acknowledged; do not start the writer |
 | Rust says projection writer is `python` | authority was not transferred; do not retry writes |
 | Rust says writer lock already held | another scheduler mutation/owner is active; identify it |
 | Rust rejects retention | event/action ownership has not moved; disable retention for this cutover |

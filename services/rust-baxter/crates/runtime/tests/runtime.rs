@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 use rust_baxter_runtime::{
-    DesiredSchedule, EventBusAdapter, HttpEventBusAdapter, RetentionProjection, RuntimeError,
-    SCHEDULER_PROJECTION_SCHEMA, SchedulerProjection, SchedulerRuntime, SchedulerWriterGuard,
+    DesiredSchedule, EventBusAdapter, HttpEventBusAdapter, RUST_SCHEDULER_CUTOVER_ACK,
+    RetentionProjection, RuntimeError, SCHEDULER_PROJECTION_SCHEMA, SchedulerProjection,
+    SchedulerRuntime, SchedulerWriterGuard,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -26,6 +27,24 @@ struct FakeEventBus {
     calls: Arc<AtomicUsize>,
     failure: Arc<Mutex<Option<String>>>,
     steal_claim_db: Option<PathBuf>,
+}
+
+#[test]
+fn rust_preflight_requires_versioned_cutover_ack() {
+    let (_temp, database) = database_fixture();
+    let mut unsafe_projection = projection("rust", json!({}));
+    unsafe_projection.cutover_ack = None;
+    let runtime = SchedulerRuntime::new(
+        &database,
+        FakeEventBus::new(unsafe_projection),
+        Duration::from_secs(1),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        runtime.preflight(),
+        Err(RuntimeError::Projection(_))
+    ));
 }
 
 impl FakeEventBus {
@@ -73,6 +92,7 @@ fn projection(writer: &str, config: Value) -> SchedulerProjection {
     SchedulerProjection {
         schema: SCHEDULER_PROJECTION_SCHEMA.to_owned(),
         scheduler_writer: writer.to_owned(),
+        cutover_ack: Some(RUST_SCHEDULER_CUTOVER_ACK.to_owned()),
         schedules: vec![DesiredSchedule {
             name: "heartbeat".into(),
             poller: "system.heartbeat".into(),

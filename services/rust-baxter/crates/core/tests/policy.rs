@@ -355,7 +355,9 @@ fn invalid_variable_graphs_fail_with_python_messages() {
     );
 
     let mut action_undefined = rule("action-undefined", 0);
-    action_undefined.variables.insert("known".into(), json!("value"));
+    action_undefined
+        .variables
+        .insert("known".into(), json!("value"));
     action_undefined.actions.push(ActionInvocation {
         kind: "fixture.echo".into(),
         subject_ref: None,
@@ -375,13 +377,10 @@ fn invalid_variable_graphs_fail_with_python_messages() {
 #[test]
 fn runtime_unresolved_variable_is_fail_closed_like_python() {
     let mut definitions = Map::new();
-    definitions.insert(
-        "required".into(),
-        json!("{{ event.attrs.missing.path }}"),
-    );
+    definitions.insert("required".into(), json!("{{ event.attrs.missing.path }}"));
     assert_eq!(
         render_rule_variables(&definitions, &event(json!({}))).unwrap_err(),
-        "rule variable \"required\": unresolved template expression: event.attrs.missing.path"
+        "rule variable 'required': unresolved template expression: event.attrs.missing.path"
     );
 }
 

@@ -3,9 +3,10 @@ use call_baxter_store::{
     fingerprint_action_evidence_payload, sha256_hex,
 };
 use rust_baxter_core::{
-    EventEnvelope, MatchSpec, POLICY_EVALUATOR_VERSION, RateLimitSnapshot, RateLimitSnapshotEntry,
-    RateLimitSpec, RuleSpec, canonical_rate_limit_key, evaluate_policy, ordered_rules,
-    python_fnmatch, rule_matches,
+    ActionInvocation, ActionResult, EventEnvelope, MatchSpec, POLICY_EVALUATOR_VERSION,
+    RateLimitSnapshot, RateLimitSnapshotEntry, RateLimitSpec, RuleSpec, canonical_rate_limit_key,
+    evaluate_policy, ordered_rules, python_fnmatch, render_action_invocation,
+    render_rule_variables, rule_matches, rule_set_fingerprint,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -50,6 +51,130 @@ pub(crate) fn verify_fixture_integrity(fixtures: &FixtureSet, vectors: &mut Vec<
             )),
         }
     }
+}
+
+fn invalid_variable_validation_result(name: &str) -> Value {
+    let mut rule = basic_rule("vars-invalid", 0);
+    match name {
+        "undefined_variable_reference" => {
+            rule.variables
+                .insert("a".to_owned(), json!("{{ vars.missing }}"));
+        }
+        "cycle" => {
+            rule.variables.insert("a".to_owned(), json!("{{ vars.b }}"));
+            rule.variables.insert("b".to_owned(), json!("{{ vars.a }}"));
+        }
+        "action_undefined_variable_reference" => {
+            rule.variables.insert("known".to_owned(), json!("value"));
+            rule.actions.push(ActionInvocation {
+                kind: "fixture.echo".to_owned(),
+                subject_ref: None,
+                args: json!({"value": "{{ vars.unknown }}"})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                on_success: vec![],
+                on_error: vec![],
+            });
+        }
+        other => {
+            return json!({
+                "ok": false,
+                "errors": [{
+                    "loc": [],
+                    "message": format!("verifier has no reconstruction for {other}"),
+                    "type": "value_error"
+                }]
+            });
+        }
+    }
+    match rule.validate_core_slice() {
+        Ok(()) => json!({"ok": true}),
+        Err(message) => json!({
+            "ok": false,
+            "errors": [{
+                "loc": [],
+                "message": format!("Value error, {message}"),
+                "type": "value_error"
+            }]
+        }),
+    }
+}
+
+fn render_followup_case(case: &Value) -> Result<Value, String> {
+    let root_kind = case
+        .get("root_kind")
+        .and_then(Value::as_str)
+        .ok_or("follow-up fixture root_kind missing")?;
+    let expected_root = case
+        .pointer("/executed_invocations/0")
+        .cloned()
+        .ok_or("follow-up fixture root invocation missing")?;
+    let mut root: ActionInvocation =
+        serde_json::from_value(expected_root).map_err(|error| error.to_string())?;
+    root.args = json!({
+        "seed": "{{ event.attrs.seed }}",
+        "label": "{{ vars.label }}"
+    })
+    .as_object()
+    .cloned()
+    .unwrap_or_default();
+    root.kind = root_kind.to_owned();
+
+    let event = EventEnvelope {
+        source: "fixture-source".to_owned(),
+        kind: "demo.event.created".to_owned(),
+        subject_ref: Some("subject-42".to_owned()),
+        occurred_at: "2026-09-05T08:00:00Z".to_owned(),
+        attrs: json!({"seed": "seed-1"})
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+        raw_ref: None,
+        trace_id: None,
+        cancel_propagation: false,
+    };
+    let variables = Map::from_iter([("label".to_owned(), json!("fixture-label"))]);
+    let rendered_root = render_action_invocation(&root, &event, None, Some(&variables))
+        .map_err(|error| format!("root rendering failed: {error}"))?;
+    let parent_result: ActionResult = serde_json::from_value(
+        case.pointer("/stored_actions/0/result")
+            .cloned()
+            .ok_or("parent result missing")?,
+    )
+    .map_err(|error| error.to_string())?;
+    let branch = if parent_result.ok {
+        &rendered_root.on_success
+    } else {
+        &rendered_root.on_error
+    };
+    let mut invocations = vec![rendered_root.clone()];
+    for child in branch {
+        invocations.push(
+            render_action_invocation(child, &event, Some(&parent_result), Some(&variables))
+                .map_err(|error| format!("follow-up rendering failed: {error}"))?,
+        );
+    }
+
+    let stored = case
+        .get("stored_actions")
+        .and_then(Value::as_array)
+        .ok_or("stored action results missing")?;
+    let mut chain_ok = true;
+    for action in stored {
+        let result: ActionResult = serde_json::from_value(
+            action
+                .get("result")
+                .cloned()
+                .ok_or("stored action result missing")?,
+        )
+        .map_err(|error| error.to_string())?;
+        chain_ok &= result.ok;
+    }
+    Ok(json!({
+        "chain_ok": chain_ok,
+        "executed_invocations": invocations,
+    }))
 }
 
 pub(crate) fn verify_normalized_shapes(fixtures: &FixtureSet, vectors: &mut Vec<VectorResult>) {
@@ -343,24 +468,76 @@ fn basic_rule(id: &str, priority: i64) -> RuleSpec {
 
 pub(crate) fn verify_pending_semantics(fixtures: &FixtureSet, vectors: &mut Vec<VectorResult>) {
     if let Some(root) = fixtures.value("variables.json") {
-        if root.get("valid_dependency_render").is_some() {
-            vectors.push(VectorResult::unsupported(
+        match (
+            root.pointer("/valid_dependency_render/rule").cloned(),
+            root.pointer("/valid_dependency_render/event").cloned(),
+        ) {
+            (Some(rule), Some(event)) => match (
+                serde_json::from_value::<RuleSpec>(rule),
+                serde_json::from_value::<EventEnvelope>(event),
+            ) {
+                (Ok(rule), Ok(event)) => match rule
+                    .validate_core_slice()
+                    .and_then(|_| render_rule_variables(&rule.variables, &event))
+                {
+                    Ok(rendered) => vectors.push(VectorResult::compare(
+                        "variables.valid_dependency_render",
+                        "Rust dependency-ordered rule-variable rendering must equal Python",
+                        root.pointer("/valid_dependency_render/rendered_variables")
+                            .cloned()
+                            .unwrap_or(Value::Null),
+                        Value::Object(rendered),
+                    )),
+                    Err(error) => vectors.push(VectorResult::fail(
+                        "variables.valid_dependency_render",
+                        format!("Rust variable rendering failed: {error}"),
+                    )),
+                },
+                (Err(error), _) | (_, Err(error)) => vectors.push(VectorResult::fail(
+                    "variables.valid_dependency_render",
+                    format!("variable fixture decode failed: {error}"),
+                )),
+            },
+            _ => vectors.push(VectorResult::fail(
                 "variables.valid_dependency_render",
-                "P0 core intentionally returns VariablesPending; dependency rendering is not implemented",
-            ));
+                "valid variable fixture is incomplete",
+            )),
         }
         if let Some(cases) = root.get("validation_cases").and_then(Value::as_object) {
-            for name in cases.keys() {
-                vectors.push(VectorResult::unsupported(
+            for (name, expected) in cases {
+                let actual = invalid_variable_validation_result(name);
+                vectors.push(VectorResult::compare(
                     format!("variables.validation.{name}"),
-                    "P0 core does not implement Python variable-reference validation/cycle semantics",
+                    "Rust RuleSpec validation must match Python variable-reference/cycle errors",
+                    expected.clone(),
+                    actual,
                 ));
             }
         }
-        if root.get("runtime_unresolved_event_reference").is_some() {
-            vectors.push(VectorResult::unsupported(
+        if let Some(expected) = root.get("runtime_unresolved_event_reference") {
+            let event = EventEnvelope {
+                source: "fixture-source".to_owned(),
+                kind: "demo.event.created".to_owned(),
+                subject_ref: Some("subject-42".to_owned()),
+                occurred_at: "2026-09-05T08:00:00Z".to_owned(),
+                attrs: Map::new(),
+                raw_ref: None,
+                trace_id: None,
+                cancel_propagation: false,
+            };
+            let definitions = json!({"required": "{{ event.attrs.missing.path }}"})
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            let actual = match render_rule_variables(&definitions, &event) {
+                Ok(_) => json!({"ok": true}),
+                Err(error) => json!({"ok": false, "error": error}),
+            };
+            vectors.push(VectorResult::compare(
                 "variables.runtime_unresolved_event_reference",
-                "P0 core does not implement strict rule-variable template rendering",
+                "strict runtime variable rendering must fail closed on unresolved event paths",
+                expected.clone(),
+                actual,
             ));
         }
     } else {
@@ -372,11 +549,22 @@ pub(crate) fn verify_pending_semantics(fixtures: &FixtureSet, vectors: &mut Vec<
 
     if let Some(root) = fixtures.value("action_followups.json") {
         for name in ["success_parent", "error_parent"] {
-            if root.get(name).is_some() {
-                vectors.push(VectorResult::unsupported(
-                    format!("action_followups.{name}"),
-                    "P0 core intentionally lacks recursive on_success/on_error rendering and execution",
-                ));
+            if let Some(expected) = root.get(name) {
+                match render_followup_case(expected) {
+                    Ok(actual) => vectors.push(VectorResult::compare(
+                        format!("action_followups.{name}"),
+                        "pure Rust chain planning must choose the Python branch and render child args from the parent result",
+                        json!({
+                            "chain_ok": expected.get("chain_ok").cloned().unwrap_or(Value::Null),
+                            "executed_invocations": expected.get("executed_invocations").cloned().unwrap_or(Value::Null),
+                        }),
+                        actual,
+                    )),
+                    Err(error) => vectors.push(VectorResult::fail(
+                        format!("action_followups.{name}"),
+                        error,
+                    )),
+                }
             }
         }
     } else {
@@ -447,6 +635,20 @@ pub(crate) fn verify_fingerprints_and_versions(
                         .unwrap_or(Value::Null),
                     Value::Array(actual),
                 ));
+                match rule_set_fingerprint(&rules) {
+                    Ok(actual) => vectors.push(VectorResult::compare(
+                        "rule_set_fingerprint.digest",
+                        "Rust normalized rule-set digest must equal Python compact sorted-key UTF-8 SHA-256",
+                        root.pointer("/rule_set_fingerprint/output")
+                            .cloned()
+                            .unwrap_or(Value::Null),
+                        json!(actual),
+                    )),
+                    Err(error) => vectors.push(VectorResult::fail(
+                        "rule_set_fingerprint.digest",
+                        format!("Rust rule-set fingerprinting failed: {error}"),
+                    )),
+                }
             }
             Err(error) => vectors.push(VectorResult::fail(
                 "rule_set_fingerprint.rule_order",
@@ -454,10 +656,6 @@ pub(crate) fn verify_fingerprints_and_versions(
             )),
         }
     }
-    vectors.push(VectorResult::unsupported(
-        "rule_set_fingerprint.digest",
-        "P0 core explicitly leaves Python-compatible rule-set fingerprinting pending; lane G does not duplicate semantic authority outside core",
-    ));
 
     let payload = root.pointer("/action_evidence_fingerprint/canonical_input");
     let canonical_expected = root

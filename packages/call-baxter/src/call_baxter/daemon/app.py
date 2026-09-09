@@ -851,6 +851,7 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
         return {
             "schema": "call-baxter-scheduler-projection/1",
             "scheduler_writer": runtime.schedules.writer_mode,
+            "cutover_ack": runtime.schedules.cutover_ack,
             "schedules": [
                 schedule.model_dump(mode="json") for schedule in runtime.config.schedules
             ],

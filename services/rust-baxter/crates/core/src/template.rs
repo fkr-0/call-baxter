@@ -33,7 +33,12 @@ pub fn render_action_invocation(
     result: Option<&ActionResult>,
     variables: Option<&Map<String, Value>>,
 ) -> Result<ActionInvocation, String> {
-    let rendered = render_payload(&Value::Object(action.args.clone()), event, result, variables)?;
+    let rendered = render_payload(
+        &Value::Object(action.args.clone()),
+        event,
+        result,
+        variables,
+    )?;
     let mut clone = action.clone();
     clone.args = rendered.as_object().cloned().unwrap_or_default();
     Ok(clone)
@@ -58,21 +63,20 @@ fn resolve_variable(
         return Err(format!("recursive rule variable: {}", cycle.join(" -> ")));
     }
     resolving.push(name.to_owned());
-    let rendered = render_value(
-        definition,
-        event,
-        None,
-        None,
-        true,
-        &mut |root| {
-            match resolve_variable(root, definitions, event, resolved, resolving) {
+    let rendered =
+        render_value(
+            definition,
+            event,
+            None,
+            None,
+            true,
+            &mut |root| match resolve_variable(root, definitions, event, resolved, resolving) {
                 Ok(value) => Some(Ok(value)),
                 Err(message) if message == UNRESOLVED => None,
                 Err(message) => Some(Err(message)),
-            }
-        },
-    )
-    .map_err(|message| format!("rule variable '{name}': {message}"));
+            },
+        )
+        .map_err(|message| format!("rule variable '{name}': {message}"));
     resolving.pop();
     let rendered = rendered?;
     resolved.insert(name.to_owned(), rendered.clone());
@@ -91,14 +95,9 @@ where
     F: FnMut(&str) -> Option<Result<Value, String>>,
 {
     match value {
-        Value::String(text) => render_string(
-            text,
-            event,
-            result,
-            variables,
-            strict,
-            variable_resolver,
-        ),
+        Value::String(text) => {
+            render_string(text, event, result, variables, strict, variable_resolver)
+        }
         Value::Array(items) => items
             .iter()
             .map(|item| render_value(item, event, result, variables, strict, variable_resolver))
@@ -130,13 +129,7 @@ where
     F: FnMut(&str) -> Option<Result<Value, String>>,
 {
     if let Some(expression) = exact_expression(text) {
-        match resolve_expression(
-            expression,
-            event,
-            result,
-            variables,
-            variable_resolver,
-        )? {
+        match resolve_expression(expression, event, result, variables, variable_resolver)? {
             Some(value) => return Ok(value),
             None if strict || expression.starts_with("vars.") => {
                 return Err(format!("unresolved template expression: {expression}"));
@@ -161,13 +154,7 @@ where
         };
         let raw = &after[..end];
         let expression = raw.trim();
-        match resolve_expression(
-            expression,
-            event,
-            result,
-            variables,
-            variable_resolver,
-        )? {
+        match resolve_expression(expression, event, result, variables, variable_resolver)? {
             Some(value) => output.push_str(&python_string(&value)),
             None if strict || expression.starts_with("vars.") => {
                 return Err(format!("unresolved template expression: {expression}"));
@@ -264,11 +251,7 @@ fn python_string(value: &Value) -> String {
         Value::String(value) => value.clone(),
         Value::Array(items) => format!(
             "[{}]",
-            items
-                .iter()
-                .map(python_repr)
-                .collect::<Vec<_>>()
-                .join(", ")
+            items.iter().map(python_repr).collect::<Vec<_>>().join(", ")
         ),
         Value::Object(items) => format!(
             "{{{}}}",

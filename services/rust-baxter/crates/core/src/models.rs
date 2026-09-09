@@ -193,7 +193,8 @@ impl RuleSpec {
             }
         }
 
-        let mut graph = std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+        let mut graph =
+            std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
         for name in self.variables.keys() {
             graph.insert(name.clone(), std::collections::BTreeSet::new());
         }
@@ -213,7 +214,10 @@ impl RuleSpec {
                         .insert(dependency.to_owned());
                     continue;
                 }
-                if matches!(reference.as_str(), "event.kind" | "event.source" | "event.subject_ref") {
+                if matches!(
+                    reference.as_str(),
+                    "event.kind" | "event.source" | "event.subject_ref"
+                ) {
                     continue;
                 }
                 if reference

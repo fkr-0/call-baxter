@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::{Result, RuntimeError};
 
 pub const SCHEDULER_PROJECTION_SCHEMA: &str = "call-baxter-scheduler-projection/1";
+pub const RUST_SCHEDULER_CUTOVER_ACK: &str = "rust-baxter-scheduler-cutover/1";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +36,8 @@ pub struct SchedulerProjection {
     pub schema: String,
     pub scheduler_writer: String,
     #[serde(default)]
+    pub cutover_ack: Option<String>,
+    #[serde(default)]
     pub schedules: Vec<DesiredSchedule>,
     pub retention: RetentionProjection,
 }
@@ -45,6 +48,12 @@ impl SchedulerProjection {
             return Err(RuntimeError::Projection(format!(
                 "unsupported schema {:?}; expected {:?}",
                 self.schema, SCHEDULER_PROJECTION_SCHEMA
+            )));
+        }
+        if self.cutover_ack.as_deref() != Some(RUST_SCHEDULER_CUTOVER_ACK) {
+            return Err(RuntimeError::Projection(format!(
+                "Rust scheduler writer projection requires cutover_ack {:?}",
+                RUST_SCHEDULER_CUTOVER_ACK
             )));
         }
         if self.scheduler_writer != "rust" {

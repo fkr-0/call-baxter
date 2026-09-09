@@ -194,7 +194,9 @@ fn scan_number_lexemes(
             continue;
         }
 
-        if byte == b'-' || byte.is_ascii_digit() {
+        if byte.is_ascii_digit()
+            || (byte == b'-' && index + 1 < bytes.len() && bytes[index + 1].is_ascii_digit())
+        {
             let start = index;
             if byte == b'-' {
                 index += 1;
@@ -334,6 +336,35 @@ mod tests {
             findings
                 .iter()
                 .all(|finding| finding.location.starts_with("line:1:column:"))
+        );
+    }
+
+    #[test]
+    fn persisted_evidence_findings_are_always_cutover_required() {
+        let evidence = vec![
+            PersistedJsonEvidence {
+                source: "database:events.attrs_json[rowid=1]".into(),
+                raw: r#"{"value":1.5}"#.into(),
+            },
+            PersistedJsonEvidence {
+                source: "database:actions.result_json[rowid=2]".into(),
+                raw: "{not-json".into(),
+            },
+        ];
+        let mut scan = scan_persisted_json_evidence(&evidence);
+        sort_and_count(&mut scan);
+        assert_eq!(scan.counts.floats, 1);
+        assert_eq!(scan.counts.malformed_json, 1);
+        assert_eq!(scan.counts.required_findings, 2);
+        assert!(
+            scan.findings
+                .iter()
+                .all(|finding| finding.required_for_writer_cutover)
+        );
+        assert!(
+            scan.malformed_json
+                .iter()
+                .all(|finding| finding.required_for_writer_cutover)
         );
     }
 }
