@@ -6,6 +6,7 @@ import importlib
 from dataclasses import dataclass
 import html
 import os
+from pathlib import PurePosixPath
 import time
 from typing import Any, Callable
 
@@ -34,6 +35,65 @@ class TelegramFileGateway:
     get_file: Callable[[str], dict[str, Any]]
     download_file_bytes: Callable[[str], bytes]
     close: Callable[[], None] | None = None
+
+
+_MEDIA_SUFFIX_BY_CONTENT_TYPE = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/gif": ".gif",
+    "video/mp4": ".mp4",
+    "audio/mpeg": ".mp3",
+    "application/pdf": ".pdf",
+}
+
+
+def _safe_media_path_component(value: Any) -> str | None:
+    if value is None:
+        return None
+    candidate = str(value).replace("\\", "/").replace("\x00", "").strip()
+    if not candidate:
+        return None
+    candidate = PurePosixPath(candidate).name
+    if candidate in {"", ".", ".."}:
+        return None
+    return candidate
+
+
+def _media_upload_suffix(file_path: str, content_type: str) -> str:
+    remote_name = _safe_media_path_component(file_path)
+    if remote_name:
+        suffix = PurePosixPath(remote_name).suffix
+        if suffix and len(suffix) <= 16 and suffix[1:].isalnum():
+            return suffix.lower()
+    normalized_content_type = content_type.partition(";")[0].strip().lower()
+    return _MEDIA_SUFFIX_BY_CONTENT_TYPE.get(normalized_content_type, ".bin")
+
+
+def _media_upload_timestamp(value: Any, fallback: float) -> int:
+    try:
+        timestamp = int(float(value))
+    except (TypeError, ValueError):
+        timestamp = int(fallback)
+    return max(0, timestamp)
+
+
+def _resolve_media_upload_filename(
+    media: dict[str, Any],
+    file_path: str,
+    *,
+    now_epoch: float,
+) -> str:
+    explicit_name = _safe_media_path_component(media.get("file_name"))
+    if explicit_name:
+        return explicit_name
+
+    remote_name = _safe_media_path_component(file_path)
+    remote_stem = PurePosixPath(remote_name).stem if remote_name else ""
+    stem = remote_stem or _safe_media_path_component(media.get("media_type")) or "media"
+    timestamp = _media_upload_timestamp(media.get("source_timestamp"), now_epoch)
+    content_type = str(media.get("content_type") or "application/octet-stream")
+    suffix = _media_upload_suffix(file_path, content_type)
+    return f"{stem}-{timestamp}{suffix}"
 
 
 def register(registry: Any, config: dict[str, Any] | None = None) -> None:
@@ -979,7 +1039,11 @@ def _perform_wordpress_publish(
                         file_path = str(file_info["file_path"])
                         media_bytes = gateway.download_file_bytes(file_path)
                         uploaded = client.upload_media(
-                            filename=str(media.get("file_name") or media["file_id"]),
+                            filename=_resolve_media_upload_filename(
+                                media,
+                                file_path,
+                                now_epoch=now_epoch,
+                            ),
                             content_type=str(
                                 media.get("content_type") or "application/octet-stream"
                             ),

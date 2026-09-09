@@ -75,7 +75,7 @@ After the wheels have been built, their focused installed-artifact smoke test is
 The complete release gate additionally starts both shipped container configurations:
 
 ```bash
-./scripts/verify-release.sh v0.8.0
+./scripts/verify-release.sh v0.8.2
 ```
 
 Focused infra todo verification is also available with:
@@ -110,14 +110,16 @@ Use `infra/` only for the minimal Call Baxter + Caddy layout. That image include
 
 ## Coordinated release
 
-Release `v0.8.0` ships `call-baxter`, `tg-agent-cli`, `cb-wordpress-plugin`, and
+Release `v0.8.2` ships `call-baxter`, `tg-agent-cli`, `cb-wordpress-plugin`, and
 `cb-social-plugin` as one coordinated package set. The first three remain the TGEX/`telegras2`
 replacement surface; the social package adds independently configurable Bluesky, Mastodon, and X
 publishing actions.
 
-This minor release adds the social publishing plugin family and per-provider documentation while
-retaining the modular `cb` CLI, Telegram reingestion, redacted runtime configuration, and the
-operational acceptance metadata established by the 0.7 release line.
+This patch release restores reliable Telegram-to-WordPress video/media uploads when Telegram omits
+an original filename, synchronizes the coordinated Python package metadata after the historical
+`v0.8.1` tag divergence, and includes the current Rust scheduler cutover hardening and tagged
+binary-artifact workflow. The social publishing plugin family and its provider documentation remain
+part of the coordinated release surface.
 
 The `call-baxter` package installs compatible `telegras` and `telegras2` launchers. Existing webhook and polling deployments can retain the legacy command names, environment aliases, webhook path, `/healthz`, and `/internal/introspection/*` clients while the process runs the Call Baxter runtime.
 

@@ -7,14 +7,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-09-09
+
+### Fixed
+
+- Restored Telegram-to-WordPress video and media uploads when Telegram omits `file_name`. The
+  WordPress bridge now preserves an explicit Telegram filename, otherwise derives a safe basename
+  and extension from Telegram `getFile`, appends the source-message Unix timestamp, and falls back
+  to the declared MIME type when the remote path has no usable suffix. This avoids mismatched
+  uploads such as `video.bin` with `video/mp4` and adds regression coverage for the actual
+  `Content-Disposition` and `Content-Type` sent to WordPress.
+
 ### Changed
 
+- Added read-only Rust store compatibility plus scoped production scheduler cutover admission and
+  hardening, while preserving the Python runtime as the durable authority until cutover checks pass.
+- Tagged releases now build and attach Rust Baxter runtime/parity binaries for Linux, macOS, and
+  Windows alongside the coordinated Python package artifacts.
+- Re-synchronized the coordinated Python package metadata at `0.8.2`. The historical `v0.8.1` tag
+  was created on a divergent release commit without advancing the four package manifests from
+  `0.8.0`; `v0.8.2` is the next coordinated mainline release and restores tag/version agreement.
+
+## [0.8.1] - 2026-09-04
+
+### Added
+
+- Extended the Telegram plugin remote action catalog with photo/document sending, message
+  reactions, deletion, pinning, and unpinning, together with fake-API and replay-contract coverage.
+
+### Changed
+
+- Hardened WordPress slug lookup fallback behavior across REST status/context differences and
+  removed caller-supplied slug handling from the create-post action.
 - Hardened the social-plugin validation surface with installed entry-point signature checks,
   duplicate/stale-source guards, media-only and real media-group flush coverage, and explicit
-  provider rate-limit/error propagation tests. Root verification builds, installs, smokes, and
-  coverage-checks the social distribution alongside the other coordinated `0.7.8` packages.
-- Added narrow WordPress response-shape tests to keep the existing coverage ratchet green after the
-  current WordPress client/tooling changes.
+  provider rate-limit/error propagation tests.
+- Added narrow WordPress response-shape tests to keep the coverage ratchet green after the current
+  WordPress client/tooling changes.
 
 ### Documentation
 
@@ -420,3 +449,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 [0.7.7]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.7
 [0.7.8]: https://github.com/fkr-0/call-baxter/releases/tag/v0.7.8
 [0.8.0]: https://github.com/fkr-0/call-baxter/releases/tag/v0.8.0
+[0.8.1]: https://github.com/fkr-0/call-baxter/releases/tag/v0.8.1
+[0.8.2]: https://github.com/fkr-0/call-baxter/releases/tag/v0.8.2

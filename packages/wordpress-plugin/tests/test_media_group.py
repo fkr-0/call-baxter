@@ -215,6 +215,11 @@ def test_media_group_gallery_renders_video_after_featured_image(tmp_path) -> Non
         if request.url.path.endswith('/media'):
             media_id = next(upload_ids)
             ext = 'mp4' if media_id == 612 else 'jpg'
+            if media_id == 612:
+                assert request.headers['content-type'] == 'video/mp4'
+                disposition = request.headers['content-disposition']
+                assert 'filename="vid-1-1710000001.mp4"' in disposition
+                assert 'video.bin' not in disposition
             return httpx.Response(201, json={'id': media_id, 'source_url': f'https://wp.local/uploads/{media_id}.{ext}'})
         if request.url.path.endswith('/posts'):
             payload = json.loads(request.read().decode('utf-8'))
@@ -287,6 +292,76 @@ def test_media_group_gallery_renders_video_after_featured_image(tmp_path) -> Non
     )
     assert flush_result.code == 'wordpress.flush.complete'
     assert flush_result.outputs['post_ids'] == [903]
+
+
+def test_named_video_preserves_telegram_filename() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path.endswith('/media'):
+            assert request.headers['content-type'] == 'video/mp4'
+            disposition = request.headers['content-disposition']
+            assert 'filename="camera-original.mp4"' in disposition
+            assert '1710000012' not in disposition
+            return httpx.Response(
+                201,
+                json={'id': 613, 'source_url': 'https://wp.local/uploads/camera-original.mp4'},
+            )
+        if request.url.path.endswith('/posts'):
+            payload = json.loads(request.read().decode('utf-8'))
+            assert '<video controls preload="metadata"' in str(payload.get('content') or '')
+            return httpx.Response(
+                201,
+                json={
+                    'id': 904,
+                    'link': 'https://wp.local/post/named-video',
+                    'title': {'rendered': 'Named video'},
+                    'content': {'rendered': payload},
+                },
+            )
+        raise AssertionError(f'unexpected path: {request.url.path}')
+
+    registry = FakeRegistry()
+    register(
+        registry,
+        {
+            'base_url': 'https://wp.local',
+            'username': 'bot',
+            'app_password': 'app-pass',
+            'publish_status': 'publish',
+            'http_transport': httpx.MockTransport(handler),
+            'telegram_gateway_factory': lambda _config: FakeTelegramGatewayWithVideo(),
+        },
+    )
+
+    result = registry.actions['wordpress.mirror_telegram_message'](
+        ActionInvocation(
+            kind='wordpress.mirror_telegram_message',
+            args={
+                'update': {
+                    'update_id': 83,
+                    'message': {
+                        'message_id': 303,
+                        'date': 1710000012,
+                        'caption': 'Named video\nBody',
+                        'chat': {'id': -1001, 'type': 'channel', 'title': 'Channel'},
+                        'video': {
+                            'file_id': 'vid-named',
+                            'file_unique_id': 'vid-named',
+                            'file_name': 'camera-original.mp4',
+                            'mime_type': 'video/mp4',
+                        },
+                    },
+                },
+            },
+        ),
+        object(),
+    )
+
+    assert result.code == 'wordpress.post.created'
+    assert result.outputs['post_id'] == 904
+    assert len(requests) == 2
 
 
 def test_dry_run_flush_does_not_consume_staged_media_group(tmp_path) -> None:

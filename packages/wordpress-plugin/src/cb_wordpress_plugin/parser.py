@@ -151,8 +151,9 @@ def collect_supported_media(message: dict[str, Any]) -> list[dict[str, Any]]:
             'media_type': 'photo',
             'file_id': best.get('file_id'),
             'file_unique_id': best.get('file_unique_id'),
-            'file_name': 'photo.jpg',
+            'file_name': None,
             'content_type': 'image/jpeg',
+            'source_timestamp': message.get('date'),
         }]
     for media_type, content_type in (
         ('video', 'video/mp4'),
@@ -165,8 +166,9 @@ def collect_supported_media(message: dict[str, Any]) -> list[dict[str, Any]]:
                 'media_type': media_type,
                 'file_id': entry.get('file_id'),
                 'file_unique_id': entry.get('file_unique_id'),
-                'file_name': entry.get('file_name') or f'{media_type}.bin',
+                'file_name': entry.get('file_name'),
                 'content_type': entry.get('mime_type') or content_type or 'application/octet-stream',
+                'source_timestamp': message.get('date'),
             }]
     return []
 
