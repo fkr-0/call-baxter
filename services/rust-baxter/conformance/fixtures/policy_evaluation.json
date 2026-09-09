@@ -1,0 +1,372 @@
+{
+  "canonical_rate_limit_keys": [
+    {
+      "canonical_key": "int:7",
+      "input": 7,
+      "name": "positive_int"
+    },
+    {
+      "canonical_key": "int:0",
+      "input": 0,
+      "name": "zero_int"
+    },
+    {
+      "canonical_key": "int:-3",
+      "input": -3,
+      "name": "negative_int"
+    },
+    {
+      "canonical_key": "str:alice",
+      "input": "alice",
+      "name": "string"
+    },
+    {
+      "canonical_key": "str:grüße",
+      "input": "grüße",
+      "name": "unicode_string"
+    },
+    {
+      "canonical_key": null,
+      "input": true,
+      "name": "bool_invalid"
+    },
+    {
+      "canonical_key": null,
+      "input": null,
+      "name": "null_invalid"
+    },
+    {
+      "canonical_key": null,
+      "input": "",
+      "name": "empty_string_invalid"
+    },
+    {
+      "canonical_key": null,
+      "input": 1.5,
+      "name": "float_invalid"
+    },
+    {
+      "canonical_key": null,
+      "input": [
+        1
+      ],
+      "name": "list_invalid"
+    }
+  ],
+  "corpus_version": "rust-baxter-conformance/1",
+  "fixed_now": "2026-09-05T08:00:05+00:00",
+  "fixed_window_start_for_60_seconds": "2026-09-05T08:00:00+00:00",
+  "scenarios": [
+    {
+      "decisions": [
+        {
+          "decision_input": {
+            "evaluator_version": "policy-evaluator/1",
+            "rate_limit": null
+          },
+          "outcome": {
+            "details": {
+              "conflict_group": "one",
+              "priority": 20
+            },
+            "outcome": "selected",
+            "rule_id": "a-high"
+          },
+          "rule_id": "a-high",
+          "variables": {}
+        },
+        {
+          "decision_input": {
+            "evaluator_version": "policy-evaluator/1",
+            "rate_limit": null
+          },
+          "outcome": {
+            "details": {
+              "priority": 15
+            },
+            "outcome": "selected",
+            "rule_id": "b-independent"
+          },
+          "rule_id": "b-independent",
+          "variables": {}
+        },
+        {
+          "decision_input": null,
+          "outcome": {
+            "details": {
+              "conflict_group": "one",
+              "winner_rule_id": "a-high"
+            },
+            "outcome": "conflict_skipped",
+            "rule_id": "z-low"
+          },
+          "rule_id": "z-low",
+          "variables": null
+        }
+      ],
+      "event": {
+        "attrs": {
+          "actor": {
+            "id": "alice"
+          },
+          "role": "admin"
+        },
+        "cancel_propagation": false,
+        "kind": "demo.event.created",
+        "occurred_at": "2026-09-05T08:00:00Z",
+        "raw_ref": "raw-1",
+        "source": "fixture-source",
+        "subject_ref": "subject-42",
+        "trace_id": "trace-1"
+      },
+      "name": "conflict_group_winner_and_skip",
+      "snapshot": []
+    },
+    {
+      "decisions": [
+        {
+          "decision_input": {
+            "evaluator_version": "policy-evaluator/1",
+            "rate_limit": null
+          },
+          "outcome": {
+            "details": {
+              "conflict_group": "one",
+              "priority": 20
+            },
+            "outcome": "selected",
+            "rule_id": "a-high"
+          },
+          "rule_id": "a-high",
+          "variables": {}
+        }
+      ],
+      "event": {
+        "attrs": {
+          "actor": {
+            "id": "alice"
+          },
+          "role": "admin"
+        },
+        "cancel_propagation": true,
+        "kind": "demo.event.created",
+        "occurred_at": "2026-09-05T08:00:00Z",
+        "raw_ref": "raw-1",
+        "source": "fixture-source",
+        "subject_ref": "subject-42",
+        "trace_id": "trace-1"
+      },
+      "name": "cancel_propagation_stops_after_first_matching_decision",
+      "snapshot": []
+    },
+    {
+      "decisions": [
+        {
+          "decision_input": {
+            "evaluator_version": "policy-evaluator/1",
+            "rate_limit": {
+              "count_before": 1,
+              "key_attr": "actor.id",
+              "key_value": "str:alice",
+              "limit": 2,
+              "window_seconds": 60,
+              "window_start": "2026-09-05T08:00:00+00:00"
+            }
+          },
+          "outcome": {
+            "details": {
+              "priority": 5,
+              "rate_limit": {
+                "count": 2,
+                "count_before": 1,
+                "key_attr": "actor.id",
+                "key_value": "str:alice",
+                "limit": 2,
+                "window_seconds": 60,
+                "window_start": "2026-09-05T08:00:00+00:00"
+              }
+            },
+            "outcome": "selected",
+            "rule_id": "rate-rule"
+          },
+          "rule_id": "rate-rule",
+          "variables": {}
+        }
+      ],
+      "event": {
+        "attrs": {
+          "actor": {
+            "id": "alice"
+          }
+        },
+        "cancel_propagation": false,
+        "kind": "demo.event.created",
+        "occurred_at": "2026-09-05T08:00:00Z",
+        "raw_ref": "raw-1",
+        "source": "fixture-source",
+        "subject_ref": "subject-42",
+        "trace_id": "trace-1"
+      },
+      "name": "rate_limit_selected",
+      "snapshot": [
+        {
+          "count": 1,
+          "key_value": "str:alice",
+          "rule_id": "rate-rule",
+          "window_start": "2026-09-05T08:00:00+00:00"
+        }
+      ]
+    },
+    {
+      "decisions": [
+        {
+          "decision_input": {
+            "evaluator_version": "policy-evaluator/1",
+            "rate_limit": {
+              "count_before": 2,
+              "key_attr": "actor.id",
+              "key_value": "str:alice",
+              "limit": 2,
+              "window_seconds": 60,
+              "window_start": "2026-09-05T08:00:00+00:00"
+            }
+          },
+          "outcome": {
+            "details": {
+              "count": 2,
+              "count_before": 2,
+              "key_attr": "actor.id",
+              "key_value": "str:alice",
+              "limit": 2,
+              "window_seconds": 60,
+              "window_start": "2026-09-05T08:00:00+00:00"
+            },
+            "outcome": "rate_limited",
+            "rule_id": "rate-rule"
+          },
+          "rule_id": "rate-rule",
+          "variables": null
+        }
+      ],
+      "event": {
+        "attrs": {
+          "actor": {
+            "id": "alice"
+          }
+        },
+        "cancel_propagation": false,
+        "kind": "demo.event.created",
+        "occurred_at": "2026-09-05T08:00:00Z",
+        "raw_ref": "raw-1",
+        "source": "fixture-source",
+        "subject_ref": "subject-42",
+        "trace_id": "trace-1"
+      },
+      "name": "rate_limited",
+      "snapshot": [
+        {
+          "count": 2,
+          "key_value": "str:alice",
+          "rule_id": "rate-rule",
+          "window_start": "2026-09-05T08:00:00+00:00"
+        }
+      ]
+    },
+    {
+      "decisions": [
+        {
+          "decision_input": null,
+          "outcome": {
+            "details": {
+              "key_attr": "actor.id"
+            },
+            "outcome": "rate_limit_key_missing",
+            "rule_id": "rate-rule"
+          },
+          "rule_id": "rate-rule",
+          "variables": null
+        }
+      ],
+      "event": {
+        "attrs": {
+          "actor": {}
+        },
+        "cancel_propagation": false,
+        "kind": "demo.event.created",
+        "occurred_at": "2026-09-05T08:00:00Z",
+        "raw_ref": "raw-1",
+        "source": "fixture-source",
+        "subject_ref": "subject-42",
+        "trace_id": "trace-1"
+      },
+      "name": "rate_limit_key_missing",
+      "snapshot": []
+    },
+    {
+      "decisions": [
+        {
+          "decision_input": null,
+          "outcome": {
+            "details": {
+              "key_attr": "actor.id",
+              "value_type": "bool"
+            },
+            "outcome": "rate_limit_key_invalid",
+            "rule_id": "rate-rule"
+          },
+          "rule_id": "rate-rule",
+          "variables": null
+        }
+      ],
+      "event": {
+        "attrs": {
+          "actor": {
+            "id": true
+          }
+        },
+        "cancel_propagation": false,
+        "kind": "demo.event.created",
+        "occurred_at": "2026-09-05T08:00:00Z",
+        "raw_ref": "raw-1",
+        "source": "fixture-source",
+        "subject_ref": "subject-42",
+        "trace_id": "trace-1"
+      },
+      "name": "rate_limit_key_invalid_bool",
+      "snapshot": []
+    },
+    {
+      "decisions": [
+        {
+          "decision_input": null,
+          "outcome": {
+            "details": {
+              "key_attr": "actor.id",
+              "value_type": "NoneType"
+            },
+            "outcome": "rate_limit_key_invalid",
+            "rule_id": "rate-rule"
+          },
+          "rule_id": "rate-rule",
+          "variables": null
+        }
+      ],
+      "event": {
+        "attrs": {
+          "actor": {
+            "id": null
+          }
+        },
+        "cancel_propagation": false,
+        "kind": "demo.event.created",
+        "occurred_at": "2026-09-05T08:00:00Z",
+        "raw_ref": "raw-1",
+        "source": "fixture-source",
+        "subject_ref": "subject-42",
+        "trace_id": "trace-1"
+      },
+      "name": "rate_limit_key_invalid_null",
+      "snapshot": []
+    }
+  ]
+}

@@ -1,0 +1,219 @@
+{
+  "corpus_version": "rust-baxter-conformance/1",
+  "fnmatch_kind_cases": [
+    {
+      "event_kind": "demo.event.created",
+      "matches": true,
+      "name": "star_matches_dotted_suffix",
+      "pattern": "demo.*"
+    },
+    {
+      "event_kind": "demo.event.created",
+      "matches": true,
+      "name": "question_mark",
+      "pattern": "demo.event.?reated"
+    },
+    {
+      "event_kind": "demo.event.created",
+      "matches": true,
+      "name": "bracket_class",
+      "pattern": "demo.event.[cr]reated"
+    },
+    {
+      "event_kind": "demo.event.created",
+      "matches": true,
+      "name": "negated_bracket_class",
+      "pattern": "demo.event.[!x]reated"
+    },
+    {
+      "event_kind": "demo.event.v7",
+      "matches": true,
+      "name": "range_class",
+      "pattern": "demo.event.v[0-9]"
+    },
+    {
+      "event_kind": "demo.event.created.extra",
+      "matches": true,
+      "name": "star_crosses_additional_dots",
+      "pattern": "demo.*"
+    },
+    {
+      "event_kind": "demo.event.created",
+      "matches": false,
+      "name": "case_sensitive_on_oracle_platform",
+      "pattern": "Demo.*"
+    },
+    {
+      "event_kind": "demo.event.created",
+      "matches": false,
+      "name": "non_match",
+      "pattern": "demo.message.*"
+    }
+  ],
+  "ordering": {
+    "contract": "descending priority, then lexical rule id",
+    "input_ids": [
+      "zeta",
+      "alpha",
+      "middle",
+      "low"
+    ],
+    "ordered_ids": [
+      "middle",
+      "alpha",
+      "zeta",
+      "low"
+    ]
+  },
+  "source_and_shallow_attrs_cases": [
+    {
+      "event": {
+        "attrs": {
+          "actor": {
+            "id": "alice"
+          },
+          "role": "admin"
+        },
+        "cancel_propagation": false,
+        "kind": "demo.event.created",
+        "occurred_at": "2026-09-05T08:00:00Z",
+        "raw_ref": "raw-1",
+        "source": "fixture-source",
+        "subject_ref": "subject-42",
+        "trace_id": "trace-1"
+      },
+      "matches": true,
+      "name": "source_exact_match",
+      "rule_match": {
+        "attrs": {},
+        "kind": "demo.*",
+        "source": "fixture-source"
+      }
+    },
+    {
+      "event": {
+        "attrs": {
+          "actor": {
+            "id": "alice"
+          },
+          "role": "admin"
+        },
+        "cancel_propagation": false,
+        "kind": "demo.event.created",
+        "occurred_at": "2026-09-05T08:00:00Z",
+        "raw_ref": "raw-1",
+        "source": "Fixture-Source",
+        "subject_ref": "subject-42",
+        "trace_id": "trace-1"
+      },
+      "matches": false,
+      "name": "source_case_mismatch",
+      "rule_match": {
+        "attrs": {},
+        "kind": "demo.*",
+        "source": "fixture-source"
+      }
+    },
+    {
+      "event": {
+        "attrs": {
+          "extra": 1,
+          "role": "admin"
+        },
+        "cancel_propagation": false,
+        "kind": "demo.event.created",
+        "occurred_at": "2026-09-05T08:00:00Z",
+        "raw_ref": "raw-1",
+        "source": "fixture-source",
+        "subject_ref": "subject-42",
+        "trace_id": "trace-1"
+      },
+      "matches": true,
+      "name": "top_level_attr_match_allows_extra_event_attrs",
+      "rule_match": {
+        "attrs": {
+          "role": "admin"
+        },
+        "kind": "demo.*",
+        "source": null
+      }
+    },
+    {
+      "event": {
+        "attrs": {
+          "meta": {
+            "extra": 1,
+            "role": "admin"
+          }
+        },
+        "cancel_propagation": false,
+        "kind": "demo.event.created",
+        "occurred_at": "2026-09-05T08:00:00Z",
+        "raw_ref": "raw-1",
+        "source": "fixture-source",
+        "subject_ref": "subject-42",
+        "trace_id": "trace-1"
+      },
+      "matches": false,
+      "name": "nested_dict_is_exact_not_recursive_subset",
+      "rule_match": {
+        "attrs": {
+          "meta": {
+            "role": "admin"
+          }
+        },
+        "kind": "demo.*",
+        "source": null
+      }
+    },
+    {
+      "event": {
+        "attrs": {
+          "meta": {
+            "role": "admin"
+          }
+        },
+        "cancel_propagation": false,
+        "kind": "demo.event.created",
+        "occurred_at": "2026-09-05T08:00:00Z",
+        "raw_ref": "raw-1",
+        "source": "fixture-source",
+        "subject_ref": "subject-42",
+        "trace_id": "trace-1"
+      },
+      "matches": false,
+      "name": "dotted_match_attr_is_literal_top_level_key",
+      "rule_match": {
+        "attrs": {
+          "meta.role": "admin"
+        },
+        "kind": "demo.*",
+        "source": null
+      }
+    },
+    {
+      "event": {
+        "attrs": {
+          "actor": {
+            "id": "alice"
+          },
+          "role": "admin"
+        },
+        "cancel_propagation": false,
+        "kind": "demo.event.created",
+        "occurred_at": "2026-09-05T08:00:00Z",
+        "raw_ref": "raw-1",
+        "source": "fixture-source",
+        "subject_ref": "subject-42",
+        "trace_id": "trace-1"
+      },
+      "matches": false,
+      "name": "disabled_rule_never_matches",
+      "rule_match": {
+        "attrs": {},
+        "kind": "demo.*",
+        "source": null
+      }
+    }
+  ]
+}

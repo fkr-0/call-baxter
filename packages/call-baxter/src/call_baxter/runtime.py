@@ -92,7 +92,8 @@ class RuntimeApp:
 
     def reload(self) -> dict[str, Any]:
         prepared = self.state.prepare_reload()
-        self.schedules.sync_config(prepared.config)
+        if self.schedules.python_writer_enabled:
+            self.schedules.sync_config(prepared.config)
         self.state.commit_reload(prepared)
         self.config = prepared.config
         self.schedules.config = prepared.config
@@ -240,5 +241,6 @@ def build_runtime(config: RuntimeFileConfig, database_url: str | Path, mode: str
     )
     rules, _ = load_rules(Path(config.rules_dir), strict=True)
     runtime = RuntimeApp(config=config, db=db, registry=registry, rules=rules, mode=mode)
-    runtime.sync_schedules()
+    if runtime.schedules.python_writer_enabled:
+        runtime.sync_schedules()
     return runtime

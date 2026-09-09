@@ -123,6 +123,12 @@ pub enum FingerprintStatus {
     LegacyUnavailable,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersistedJsonEvidence {
+    pub source: String,
+    pub raw: String,
+}
+
 /// A Call Baxter database handle that is intentionally incapable of durable writes.
 pub struct ReadOnlyStore {
     path: PathBuf,
@@ -287,6 +293,45 @@ impl ReadOnlyStore {
 
         tx.commit()?;
         Ok(status)
+    }
+
+    /// Enumerate every durable JSON-bearing field in schema-v9 using the same read-only handle.
+    ///
+    /// Raw text is intentionally returned without parsing so a verifier can distinguish malformed
+    /// JSON, unsupported numeric lexemes, and valid canonicalization inputs. The table/column list
+    /// is compile-time fixed; callers cannot inject identifiers. Ordering is stable across reads.
+    pub fn persisted_json_evidence(&self) -> Result<Vec<PersistedJsonEvidence>> {
+        const JSON_FIELDS: &[(&str, &str)] = &[
+            ("events", "attrs_json"),
+            ("ingress_runs", "payload_json"),
+            ("ingress_runs", "result_json"),
+            ("actions", "args_json"),
+            ("actions", "result_json"),
+            ("actions", "execution_provenance_json"),
+            ("rule_policy_outcomes", "details_json"),
+            ("rule_policy_outcomes", "decision_input_json"),
+            ("schedules", "config_json"),
+            ("plugin_state", "value_json"),
+        ];
+
+        let mut evidence = Vec::new();
+        for (table, column) in JSON_FIELDS {
+            let sql = format!(
+                "SELECT rowid, {column} FROM {table} WHERE {column} IS NOT NULL ORDER BY rowid ASC"
+            );
+            let mut statement = self.conn.prepare(&sql)?;
+            let rows = statement.query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (rowid, raw) = row?;
+                evidence.push(PersistedJsonEvidence {
+                    source: format!("database:{table}.{column}[rowid={rowid}]"),
+                    raw,
+                });
+            }
+        }
+        Ok(evidence)
     }
 }
 
@@ -1100,5 +1145,32 @@ mod tests {
                 .expect("status"),
             FingerprintStatus::Valid
         );
+    }
+
+    #[test]
+    fn persisted_json_evidence_is_complete_deterministic_and_raw() {
+        let (_temp, path) = database_path();
+        let conn = create_database(&path, PYTHON_SCHEMA_V9, 9);
+        conn.execute(
+            "INSERT INTO events (ref, source, kind, subject_ref, occurred_at, attrs_json, raw_ref, trace_id, cancel_propagation, received_at) VALUES ('evt:1', 'test', 'test.event', NULL, '2026-09-05T08:00:00+00:00', ?1, NULL, NULL, 0, '2026-09-05T08:00:00+00:00')",
+            [r#"{"value":1.5}"#],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO plugin_state (namespace, state_key, value_json, updated_at) VALUES ('test', 'state', ?1, '2026-09-05T08:00:00+00:00')",
+            [r#"{"nested":{"n":2}}"#],
+        )
+        .unwrap();
+        drop(conn);
+
+        let store = ReadOnlyStore::open_read_only(&path).unwrap();
+        let first = store.persisted_json_evidence().unwrap();
+        let second = store.persisted_json_evidence().unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.len(), 2);
+        assert_eq!(first[0].source, "database:events.attrs_json[rowid=1]");
+        assert_eq!(first[0].raw, r#"{"value":1.5}"#);
+        assert_eq!(first[1].source, "database:plugin_state.value_json[rowid=1]");
+        assert_eq!(first[1].raw, r#"{"nested":{"n":2}}"#);
     }
 }

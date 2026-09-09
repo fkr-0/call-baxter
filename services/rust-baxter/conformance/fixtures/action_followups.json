@@ -1,0 +1,250 @@
+{
+  "corpus_version": "rust-baxter-conformance/1",
+  "error_parent": {
+    "chain_ok": false,
+    "executed_invocations": [
+      {
+        "args": {
+          "label": "fixture-label",
+          "seed": "seed-1"
+        },
+        "kind": "root.error",
+        "on_error": [
+          {
+            "args": {
+              "branch": "error",
+              "code": "{{ result.code }}",
+              "message": "parent={{ result.message }}",
+              "token": "{{ result.outputs.token }}",
+              "variable": "{{ vars.label }}"
+            },
+            "kind": "follow.error",
+            "on_error": [],
+            "on_success": [],
+            "subject_ref": null
+          }
+        ],
+        "on_success": [
+          {
+            "args": {
+              "branch": "success",
+              "code": "{{ result.code }}",
+              "event_seed": "{{ event.attrs.seed }}",
+              "message": "parent={{ result.message }}",
+              "missing_exact": "{{ result.outputs.missing }}",
+              "nested": "{{ result.outputs.nested.value }}",
+              "token": "{{ result.outputs.token }}",
+              "variable": "{{ vars.label }}"
+            },
+            "kind": "follow.success",
+            "on_error": [],
+            "on_success": [],
+            "subject_ref": "literal-{{ result.outputs.token }}"
+          }
+        ],
+        "subject_ref": null
+      },
+      {
+        "args": {
+          "branch": "error",
+          "code": "failed",
+          "message": "parent=boom",
+          "token": "ERROR",
+          "variable": "fixture-label"
+        },
+        "kind": "follow.error",
+        "on_error": [],
+        "on_success": [],
+        "subject_ref": null
+      }
+    ],
+    "refs": [
+      "act:1",
+      "act:2"
+    ],
+    "root_kind": "root.error",
+    "stored_actions": [
+      {
+        "action_chain_ref": null,
+        "args": {
+          "label": "fixture-label",
+          "seed": "seed-1"
+        },
+        "error": "boom",
+        "event_ref": null,
+        "execution_provenance": null,
+        "kind": "root.error",
+        "ref": "act:1",
+        "result": {
+          "code": "failed",
+          "message": "boom",
+          "ok": false,
+          "outputs": {
+            "nested": {
+              "value": 9
+            },
+            "token": "ERROR"
+          }
+        },
+        "rule_action_index": null,
+        "rule_id": null,
+        "status": "error",
+        "subject_ref": "subject-42"
+      },
+      {
+        "action_chain_ref": null,
+        "args": {
+          "branch": "error",
+          "code": "failed",
+          "message": "parent=boom",
+          "token": "ERROR",
+          "variable": "fixture-label"
+        },
+        "error": null,
+        "event_ref": null,
+        "execution_provenance": null,
+        "kind": "follow.error",
+        "ref": "act:2",
+        "result": {
+          "code": "followed-error",
+          "message": null,
+          "ok": true,
+          "outputs": {}
+        },
+        "rule_action_index": null,
+        "rule_id": null,
+        "status": "ok",
+        "subject_ref": "subject-42"
+      }
+    ]
+  },
+  "notes": [
+    "Executors are pure in-process fixture functions; no production plugin is loaded.",
+    "Only args are template-rendered by ActionRunner; subject_ref remains literal.",
+    "An exact unresolved result.outputs reference becomes null when a parent result exists."
+  ],
+  "success_parent": {
+    "chain_ok": true,
+    "executed_invocations": [
+      {
+        "args": {
+          "label": "fixture-label",
+          "seed": "seed-1"
+        },
+        "kind": "root.success",
+        "on_error": [
+          {
+            "args": {
+              "branch": "error",
+              "code": "{{ result.code }}",
+              "message": "parent={{ result.message }}",
+              "token": "{{ result.outputs.token }}",
+              "variable": "{{ vars.label }}"
+            },
+            "kind": "follow.error",
+            "on_error": [],
+            "on_success": [],
+            "subject_ref": null
+          }
+        ],
+        "on_success": [
+          {
+            "args": {
+              "branch": "success",
+              "code": "{{ result.code }}",
+              "event_seed": "{{ event.attrs.seed }}",
+              "message": "parent={{ result.message }}",
+              "missing_exact": "{{ result.outputs.missing }}",
+              "nested": "{{ result.outputs.nested.value }}",
+              "token": "{{ result.outputs.token }}",
+              "variable": "{{ vars.label }}"
+            },
+            "kind": "follow.success",
+            "on_error": [],
+            "on_success": [],
+            "subject_ref": "literal-{{ result.outputs.token }}"
+          }
+        ],
+        "subject_ref": null
+      },
+      {
+        "args": {
+          "branch": "success",
+          "code": "done",
+          "event_seed": "seed-1",
+          "message": "parent=worked",
+          "missing_exact": null,
+          "nested": 7,
+          "token": "SUCCESS",
+          "variable": "fixture-label"
+        },
+        "kind": "follow.success",
+        "on_error": [],
+        "on_success": [],
+        "subject_ref": "literal-{{ result.outputs.token }}"
+      }
+    ],
+    "refs": [
+      "act:1",
+      "act:2"
+    ],
+    "root_kind": "root.success",
+    "stored_actions": [
+      {
+        "action_chain_ref": null,
+        "args": {
+          "label": "fixture-label",
+          "seed": "seed-1"
+        },
+        "error": null,
+        "event_ref": null,
+        "execution_provenance": null,
+        "kind": "root.success",
+        "ref": "act:1",
+        "result": {
+          "code": "done",
+          "message": "worked",
+          "ok": true,
+          "outputs": {
+            "nested": {
+              "value": 7
+            },
+            "token": "SUCCESS"
+          }
+        },
+        "rule_action_index": null,
+        "rule_id": null,
+        "status": "ok",
+        "subject_ref": "subject-42"
+      },
+      {
+        "action_chain_ref": null,
+        "args": {
+          "branch": "success",
+          "code": "done",
+          "event_seed": "seed-1",
+          "message": "parent=worked",
+          "missing_exact": null,
+          "nested": 7,
+          "token": "SUCCESS",
+          "variable": "fixture-label"
+        },
+        "error": null,
+        "event_ref": null,
+        "execution_provenance": null,
+        "kind": "follow.success",
+        "ref": "act:2",
+        "result": {
+          "code": "followed-success",
+          "message": null,
+          "ok": true,
+          "outputs": {}
+        },
+        "rule_action_index": null,
+        "rule_id": null,
+        "status": "ok",
+        "subject_ref": "literal-{{ result.outputs.token }}"
+      }
+    ]
+  }
+}

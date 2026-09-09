@@ -1,13 +1,99 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+import importlib
+import os
+from pathlib import Path
+from typing import Any, Iterator
 
 from .config import RuntimeFileConfig
 from .runtime_leases import LeaseHeartbeat
 from .runtime_events import EventBus
 from .store.db import Database
+
+
+SCHEDULER_WRITER_ENV = "CALL_BAXTER_SCHEDULER_WRITER"
+SCHEDULER_WRITERS = frozenset({"python", "rust"})
+
+
+class SchedulerWriterDelegated(RuntimeError):
+    """The Python scheduler was asked to mutate state after ownership moved to Rust."""
+
+
+class SchedulerWriterConflict(RuntimeError):
+    """Another scheduler process currently owns the durable scheduler writer lock."""
+
+
+def scheduler_writer_mode() -> str:
+    value = os.getenv(SCHEDULER_WRITER_ENV, "python").strip().casefold()
+    if value not in SCHEDULER_WRITERS:
+        expected = ", ".join(sorted(SCHEDULER_WRITERS))
+        raise ValueError(f"{SCHEDULER_WRITER_ENV} must be one of: {expected}")
+    return value
+
+
+@contextmanager
+def exclusive_scheduler_writer_lock(path: Path) -> Iterator[None]:
+    """Hold the cross-process scheduler writer fence for one Python mutation window.
+
+    Rust Baxter uses an advisory exclusive lock on the same sidecar path for its entire daemon
+    lifetime. Python intentionally takes the lock around schedule reconciliation and a complete due
+    run (including poller execution), so Rust cannot cut over while a Python schedule mutation or
+    owned execution is still in progress.
+    """
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.open("a+b")
+    try:
+        if os.name == "nt":
+            msvcrt = importlib.import_module("msvcrt")
+            locking = getattr(msvcrt, "locking")
+            lock_nonblocking = getattr(msvcrt, "LK_NBLCK")
+
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b"\0")
+                handle.flush()
+            handle.seek(0)
+            try:
+                locking(handle.fileno(), lock_nonblocking, 1)
+            except OSError as exc:
+                raise SchedulerWriterConflict(
+                    f"scheduler writer lock is already held: {path}"
+                ) from exc
+        else:
+            import fcntl
+
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise SchedulerWriterConflict(
+                    f"scheduler writer lock is already held: {path}"
+                ) from exc
+        yield
+    finally:
+        try:
+            if os.name == "nt":
+                msvcrt = importlib.import_module("msvcrt")
+                locking = getattr(msvcrt, "locking")
+                unlock = getattr(msvcrt, "LK_UNLCK")
+
+                handle.seek(0)
+                try:
+                    locking(handle.fileno(), unlock, 1)
+                except OSError:
+                    pass
+            else:
+                import fcntl
+
+                try:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+        finally:
+            handle.close()
 
 
 @dataclass
@@ -16,27 +102,69 @@ class ScheduleManager:
     db: Database
     events: EventBus
 
+    @property
+    def writer_mode(self) -> str:
+        return scheduler_writer_mode()
+
+    @property
+    def python_writer_enabled(self) -> bool:
+        return self.writer_mode == "python"
+
+    @property
+    def writer_lock_path(self) -> Path | None:
+        database_path = getattr(self.db, "path", None)
+        if database_path is None:
+            return None
+        path = Path(database_path)
+        return path.with_name(f"{path.name}.scheduler-writer.lock")
+
+    @contextmanager
+    def python_writer_guard(self) -> Iterator[None]:
+        if not self.python_writer_enabled:
+            raise SchedulerWriterDelegated(
+                f"scheduler durable writes are delegated to {self.writer_mode!r}; "
+                "Python scheduler mutation is disabled"
+            )
+        lock_path = self.writer_lock_path
+        if lock_path is None:
+            # Unit-level duck-typed Database doubles have no durable path and therefore no
+            # cross-process writer to fence. Production Database always exposes a real path.
+            yield
+            return
+        with exclusive_scheduler_writer_lock(lock_path):
+            yield
+
     def sync_schedules(self) -> list[dict[str, Any]]:
         return self.sync_config(self.config)
 
     def sync_config(self, config: RuntimeFileConfig) -> list[dict[str, Any]]:
-        """Reconcile all schedule rows in one database transaction."""
-        self.db.sync_schedules(
-            [
-                {
-                    'name': schedule.name,
-                    'poller': schedule.poller,
-                    'interval_seconds': schedule.interval_seconds,
-                    'enabled': schedule.enabled,
-                    'config': schedule.config,
-                }
-                for schedule in config.schedules
-            ]
-        )
-        return self.db.list_schedules()
+        """Reconcile all schedule rows in one database transaction under Python writer authority."""
+        with self.python_writer_guard():
+            self.db.sync_schedules(
+                [
+                    {
+                        'name': schedule.name,
+                        'poller': schedule.poller,
+                        'interval_seconds': schedule.interval_seconds,
+                        'enabled': schedule.enabled,
+                        'config': schedule.config,
+                    }
+                    for schedule in config.schedules
+                ]
+            )
+            return self.db.list_schedules()
 
     def run_due_schedules(self) -> list[dict[str, Any]]:
-        self.run_retention_cleanup()
+        try:
+            with self.python_writer_guard():
+                return self._run_due_schedules_unlocked()
+        except SchedulerWriterConflict:
+            # Another Python tick or the Rust scheduler owns the cross-process fence.
+            # Match the historical claim-contention behavior: no work was acquired.
+            return []
+
+    def _run_due_schedules_unlocked(self) -> list[dict[str, Any]]:
+        self._run_retention_cleanup_unlocked()
         now_iso = self.db.now()
         due = self.db.due_schedules(now_iso)
         results: list[dict[str, Any]] = []
@@ -66,10 +194,10 @@ class ScheduleManager:
                 with heartbeat:
                     run = self.events.run_poller(schedule["poller"], schedule["config"])
                 run_result = {
-                        "name": schedule["name"],
-                        "poller": schedule["poller"],
-                        "emitted_refs": run.emitted_refs,
-                    }
+                    "name": schedule["name"],
+                    "poller": schedule["poller"],
+                    "emitted_refs": run.emitted_refs,
+                }
             except Exception as exc:
                 execution_failed = True
                 run_result = {
@@ -133,6 +261,15 @@ class ScheduleManager:
         )
 
     def run_retention_cleanup(self, *, force: bool = False) -> dict[str, int] | None:
+        try:
+            with self.python_writer_guard():
+                return self._run_retention_cleanup_unlocked(force=force)
+        except SchedulerWriterConflict:
+            return None
+
+    def _run_retention_cleanup_unlocked(
+        self, *, force: bool = False
+    ) -> dict[str, int] | None:
         retention = self.config.retention
         if not retention.enabled:
             return None

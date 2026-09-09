@@ -1,6 +1,14 @@
 # rust-baxter
 
-`rust-baxter` is the codename for a future Rust rewrite of the `call-baxter` core only.
+`rust-baxter` is the codename for the Rust migration of the `call-baxter` core.
+
+The migration is deliberately incremental. The first production-capable ownership transfer is now a
+**scoped scheduler cutover**: Rust can own schedule reconciliation/leases/backoff while Python remains
+the EventBus, rule, action, and evidence authority. See
+[`docs/production-scheduler-cutover.md`](docs/production-scheduler-cutover.md) for the operational
+contract and rollback procedure.
+
+The global Python-to-Rust writer cutover remains fail-closed until its broader parity gates pass.
 
 ## Proposed split
 

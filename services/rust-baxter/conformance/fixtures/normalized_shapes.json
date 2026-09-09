@@ -1,0 +1,68 @@
+{
+  "corpus_version": "rust-baxter-conformance/1",
+  "event_envelope_model_dump_json": {
+    "attrs": {
+      "active": true,
+      "actor": {
+        "id": 7,
+        "name": "Ada"
+      },
+      "tags": [
+        "one",
+        "two"
+      ]
+    },
+    "cancel_propagation": false,
+    "kind": "demo.event.created",
+    "occurred_at": "2026-09-05T08:00:00Z",
+    "raw_ref": "raw-1",
+    "source": "fixture-source",
+    "subject_ref": "subject-42",
+    "trace_id": "trace-1"
+  },
+  "rule_spec_model_dump_json": {
+    "actions": [
+      {
+        "args": {
+          "actor": "{{ event.attrs.actor.id }}",
+          "text": "{{ vars.label }}"
+        },
+        "kind": "fixture.echo",
+        "on_error": [],
+        "on_success": [
+          {
+            "args": {
+              "code": "{{ result.code }}"
+            },
+            "kind": "fixture.audit",
+            "on_error": [],
+            "on_success": [],
+            "subject_ref": null
+          }
+        ],
+        "subject_ref": null
+      }
+    ],
+    "conflict_group": "shape.group",
+    "enabled": true,
+    "execution_mode": "sequential",
+    "id": "shape-rule",
+    "match": {
+      "attrs": {
+        "active": true
+      },
+      "kind": "demo.event.*",
+      "source": "fixture-source"
+    },
+    "priority": 17,
+    "rate_limit": {
+      "key_attr": "actor.id",
+      "max_count": 3,
+      "window_seconds": 60
+    },
+    "stop_on_error": true,
+    "variables": {
+      "label": "actor-{{ event.attrs.actor.name }}"
+    }
+  }
+}

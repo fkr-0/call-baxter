@@ -1,0 +1,168 @@
+{
+  "action_evidence_fingerprint": {
+    "canonical_input": {
+      "action": {
+        "action_chain_ref": "act:1",
+        "args": {
+          "a": "grüße",
+          "nested": {
+            "a": 1,
+            "b": 2
+          },
+          "z": 2
+        },
+        "error": null,
+        "event_ref": "evt:1",
+        "execution_provenance": {
+          "authorization": {
+            "event_ref": "evt:1",
+            "executor_authorization_identity": null,
+            "executor_authorization_scope": "selected_rule_policy",
+            "kind": "selected_rule_policy",
+            "policy_evaluator_version": "policy-evaluator/1",
+            "rule_id": "evidence-rule",
+            "rule_set_fingerprint": "sha256:25ada211b70cfba0d6a1f26a4f4f7ac713754bea6576f8578208739de921b677"
+          },
+          "executor_contract": {
+            "authorization_scope": "selected_rule_policy",
+            "idempotency": "not_required",
+            "replay_safety": "pure_read_only",
+            "retry_safety": "safe",
+            "side_effect_scope": "none",
+            "version": "action-executor-contract/1"
+          },
+          "idempotency_identity": null,
+          "version": "action-execution-provenance/1"
+        },
+        "kind": "evidence.echo",
+        "ref": "act:1",
+        "result": {
+          "code": "evidence-ok",
+          "message": "grüße",
+          "ok": true,
+          "outputs": {
+            "echo": {
+              "a": "grüße",
+              "nested": {
+                "a": 1,
+                "b": 2
+              },
+              "z": 2
+            },
+            "unicode": "✓"
+          }
+        },
+        "rule_action_index": 0,
+        "rule_id": "evidence-rule",
+        "status": "ok",
+        "subject_ref": "subject-42"
+      },
+      "event": {
+        "attrs": {
+          "count": 2,
+          "message": "Grüße",
+          "nested": {
+            "a": 1,
+            "b": 2
+          }
+        },
+        "cancel_propagation": false,
+        "kind": "evidence.event",
+        "occurred_at": "2026-09-05T08:00:00+00:00",
+        "policy_evaluator_version": "policy-evaluator/1",
+        "raw_ref": "raw-1",
+        "received_at": "2026-09-05T08:00:05+00:00",
+        "ref": "evt:1",
+        "rule_set_fingerprint": "sha256:25ada211b70cfba0d6a1f26a4f4f7ac713754bea6576f8578208739de921b677",
+        "source": "fixture-source",
+        "subject_ref": "subject-42",
+        "trace_id": "trace-1"
+      },
+      "policy_outcome": {
+        "decision_input": {
+          "evaluator_version": "policy-evaluator/1",
+          "rate_limit": null
+        },
+        "details": {
+          "priority": 11
+        },
+        "outcome": "selected",
+        "rule_id": "evidence-rule"
+      },
+      "version": "action-evidence-fingerprint/1"
+    },
+    "canonical_json_utf8_text": "{\"action\":{\"action_chain_ref\":\"act:1\",\"args\":{\"a\":\"grüße\",\"nested\":{\"a\":1,\"b\":2},\"z\":2},\"error\":null,\"event_ref\":\"evt:1\",\"execution_provenance\":{\"authorization\":{\"event_ref\":\"evt:1\",\"executor_authorization_identity\":null,\"executor_authorization_scope\":\"selected_rule_policy\",\"kind\":\"selected_rule_policy\",\"policy_evaluator_version\":\"policy-evaluator/1\",\"rule_id\":\"evidence-rule\",\"rule_set_fingerprint\":\"sha256:25ada211b70cfba0d6a1f26a4f4f7ac713754bea6576f8578208739de921b677\"},\"executor_contract\":{\"authorization_scope\":\"selected_rule_policy\",\"idempotency\":\"not_required\",\"replay_safety\":\"pure_read_only\",\"retry_safety\":\"safe\",\"side_effect_scope\":\"none\",\"version\":\"action-executor-contract/1\"},\"idempotency_identity\":null,\"version\":\"action-execution-provenance/1\"},\"kind\":\"evidence.echo\",\"ref\":\"act:1\",\"result\":{\"code\":\"evidence-ok\",\"message\":\"grüße\",\"ok\":true,\"outputs\":{\"echo\":{\"a\":\"grüße\",\"nested\":{\"a\":1,\"b\":2},\"z\":2},\"unicode\":\"✓\"}},\"rule_action_index\":0,\"rule_id\":\"evidence-rule\",\"status\":\"ok\",\"subject_ref\":\"subject-42\"},\"event\":{\"attrs\":{\"count\":2,\"message\":\"Grüße\",\"nested\":{\"a\":1,\"b\":2}},\"cancel_propagation\":false,\"kind\":\"evidence.event\",\"occurred_at\":\"2026-09-05T08:00:00+00:00\",\"policy_evaluator_version\":\"policy-evaluator/1\",\"raw_ref\":\"raw-1\",\"received_at\":\"2026-09-05T08:00:05+00:00\",\"ref\":\"evt:1\",\"rule_set_fingerprint\":\"sha256:25ada211b70cfba0d6a1f26a4f4f7ac713754bea6576f8578208739de921b677\",\"source\":\"fixture-source\",\"subject_ref\":\"subject-42\",\"trace_id\":\"trace-1\"},\"policy_outcome\":{\"decision_input\":{\"evaluator_version\":\"policy-evaluator/1\",\"rate_limit\":null},\"details\":{\"priority\":11},\"outcome\":\"selected\",\"rule_id\":\"evidence-rule\"},\"version\":\"action-evidence-fingerprint/1\"}",
+    "helper_output": "action-evidence-fingerprint/1:sha256:2bdc87c591fdabc0069d8e4078924289be726161f70dcdcf3ae0400d6eb598ae",
+    "status": "valid",
+    "stored_output": "action-evidence-fingerprint/1:sha256:2bdc87c591fdabc0069d8e4078924289be726161f70dcdcf3ae0400d6eb598ae"
+  },
+  "corpus_version": "rust-baxter-conformance/1",
+  "metadata": {
+    "action_evidence_fingerprint_version": "action-evidence-fingerprint/1",
+    "database_schema_version": 9,
+    "policy_evaluator_version": "policy-evaluator/1"
+  },
+  "rule_set_fingerprint": {
+    "input_rule_ids": [
+      "z-last",
+      "a-first",
+      "b-middle"
+    ],
+    "normalized_rules": [
+      {
+        "actions": [],
+        "conflict_group": null,
+        "enabled": true,
+        "execution_mode": "sequential",
+        "id": "a-first",
+        "match": {
+          "attrs": {},
+          "kind": "demo.*",
+          "source": null
+        },
+        "priority": 3,
+        "rate_limit": null,
+        "stop_on_error": false,
+        "variables": {}
+      },
+      {
+        "actions": [],
+        "conflict_group": null,
+        "enabled": true,
+        "execution_mode": "sequential",
+        "id": "b-middle",
+        "match": {
+          "attrs": {},
+          "kind": "demo.*",
+          "source": null
+        },
+        "priority": 1,
+        "rate_limit": null,
+        "stop_on_error": false,
+        "variables": {}
+      },
+      {
+        "actions": [],
+        "conflict_group": null,
+        "enabled": true,
+        "execution_mode": "sequential",
+        "id": "z-last",
+        "match": {
+          "attrs": {},
+          "kind": "demo.*",
+          "source": null
+        },
+        "priority": 1,
+        "rate_limit": null,
+        "stop_on_error": false,
+        "variables": {}
+      }
+    ],
+    "ordered_rule_ids": [
+      "a-first",
+      "b-middle",
+      "z-last"
+    ],
+    "output": "sha256:89518a41d8fbc152f571ec06ee52f3c973f2dc8e8b0b53011f567b06150459a3"
+  }
+}

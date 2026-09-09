@@ -1,0 +1,97 @@
+{
+  "corpus_version": "rust-baxter-conformance/1",
+  "runtime_unresolved_event_reference": {
+    "error": "rule variable 'required': unresolved template expression: event.attrs.missing.path",
+    "ok": false
+  },
+  "valid_dependency_render": {
+    "event": {
+      "attrs": {
+        "user": {
+          "id": 7,
+          "name": "Ada"
+        }
+      },
+      "cancel_propagation": false,
+      "kind": "demo.event.created",
+      "occurred_at": "2026-09-05T08:00:00Z",
+      "raw_ref": "raw-1",
+      "source": "fixture-source",
+      "subject_ref": "subject-42",
+      "trace_id": "trace-1"
+    },
+    "rendered_variables": {
+      "base": "Ada",
+      "greeting": "hello Ada",
+      "structured": {
+        "id": 7,
+        "label": "hello Ada"
+      }
+    },
+    "rule": {
+      "actions": [
+        {
+          "args": {
+            "label": "{{ vars.structured.label }}"
+          },
+          "kind": "fixture.echo",
+          "on_error": [],
+          "on_success": [],
+          "subject_ref": null
+        }
+      ],
+      "conflict_group": null,
+      "enabled": true,
+      "execution_mode": "sequential",
+      "id": "vars-valid",
+      "match": {
+        "attrs": {},
+        "kind": "demo.*",
+        "source": null
+      },
+      "priority": 0,
+      "rate_limit": null,
+      "stop_on_error": false,
+      "variables": {
+        "base": "{{ event.attrs.user.name }}",
+        "greeting": "hello {{ vars.base }}",
+        "structured": {
+          "id": "{{ event.attrs.user.id }}",
+          "label": "{{ vars.greeting }}"
+        }
+      }
+    }
+  },
+  "validation_cases": {
+    "action_undefined_variable_reference": {
+      "errors": [
+        {
+          "loc": [],
+          "message": "Value error, undefined rule variable: unknown",
+          "type": "value_error"
+        }
+      ],
+      "ok": false
+    },
+    "cycle": {
+      "errors": [
+        {
+          "loc": [],
+          "message": "Value error, recursive rule variable: a",
+          "type": "value_error"
+        }
+      ],
+      "ok": false
+    },
+    "undefined_variable_reference": {
+      "errors": [
+        {
+          "loc": [],
+          "message": "Value error, undefined rule variable: missing",
+          "type": "value_error"
+        }
+      ],
+      "ok": false
+    }
+  }
+}

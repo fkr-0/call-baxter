@@ -370,7 +370,9 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     runtime = build_runtime(config, db_path, mode="daemon")
     ingress_token = os.getenv("CALL_BAXTER_INGRESS_TOKEN")
     api_key = os.getenv("CALL_BAXTER_API_KEY")
-    scheduler_enabled = _env_bool("CALL_BAXTER_SCHEDULER_ENABLED", True)
+    scheduler_requested = _env_bool("CALL_BAXTER_SCHEDULER_ENABLED", True)
+    scheduler_writer = runtime.schedules.writer_mode
+    scheduler_enabled = scheduler_requested and scheduler_writer == "python"
     scheduler_tick_seconds = max(
         0.1,
         float(os.getenv("CALL_BAXTER_SCHEDULER_TICK_SECONDS", "1.0")),
@@ -406,8 +408,10 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
             configured_schedules,
         )
         _service_log.info(
-            "Background scheduler setup state: enabled=%s tick_seconds=%s",
+            "Background scheduler setup state: enabled=%s requested=%s writer=%s tick_seconds=%s",
             scheduler_enabled,
+            scheduler_requested,
+            scheduler_writer,
             scheduler_tick_seconds,
         )
         if scheduler_enabled:
@@ -424,6 +428,10 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
             _service_log.info("Background scheduler setup succeeded")
             if not any(item["enabled"] for item in configured_schedules):
                 _service_log.warning("Background scheduler enabled but no schedules are enabled")
+        elif scheduler_writer == "rust":
+            _service_log.info(
+                "Background scheduler delegated to Rust by CALL_BAXTER_SCHEDULER_WRITER=rust"
+            )
         else:
             _service_log.warning(
                 "Background scheduler setup disabled by CALL_BAXTER_SCHEDULER_ENABLED"
@@ -833,6 +841,23 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
         return dict(receipt)
 
     # ============================================================================
+    # Rust scheduler bridge
+    # ============================================================================
+
+    @app.get("/v1/runtime/scheduler-config", tags=["Runtime"])
+    def get_runtime_scheduler_config() -> dict[str, Any]:
+        """Expose the validated in-memory scheduler projection without mutating SQLite."""
+        runtime = rt()
+        return {
+            "schema": "call-baxter-scheduler-projection/1",
+            "scheduler_writer": runtime.schedules.writer_mode,
+            "schedules": [
+                schedule.model_dump(mode="json") for schedule in runtime.config.schedules
+            ],
+            "retention": runtime.config.retention.model_dump(mode="json"),
+        }
+
+    # ============================================================================
     # Pollers
     # ============================================================================
 
@@ -869,12 +894,24 @@ def create_app(config_file: str, database_url: str | None = None) -> FastAPI:
     @app.post("/v1/schedules/sync", tags=["Schedules"])
     def post_schedule_sync() -> dict[str, Any]:
         """Sync schedules - re-evaluate definitions and update state."""
-        return {"items": rt().sync_schedules()}
+        runtime = rt()
+        if not runtime.schedules.python_writer_enabled:
+            raise HTTPException(
+                status_code=409,
+                detail="scheduler durable writes are delegated to Rust",
+            )
+        return {"items": runtime.sync_schedules()}
 
     @app.post("/v1/schedules/run-due", tags=["Schedules"])
     def post_schedule_run_due() -> dict[str, Any]:
         """Run all schedules that are currently due."""
-        return {"items": rt().run_due_schedules()}
+        runtime = rt()
+        if not runtime.schedules.python_writer_enabled:
+            raise HTTPException(
+                status_code=409,
+                detail="scheduler durable writes are delegated to Rust",
+            )
+        return {"items": runtime.run_due_schedules()}
 
     return app
 

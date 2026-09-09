@@ -1,0 +1,35 @@
+{
+  "authority": "packages/call-baxter Python runtime",
+  "corpus_version": "rust-baxter-conformance/1",
+  "deterministic_clock": {
+    "occurred_at": "2026-09-05T08:00:00+00:00",
+    "received_at": "2026-09-05T08:00:05+00:00"
+  },
+  "fixture_sha256": {
+    "action_followups.json": "6869ec5f80b3cb89588b9e46077aae7a2d581ac86b16f3642fcadc7ab9eb2d80",
+    "fingerprints.json": "0be3d022d571865ec4b7069fd2e1f436206dcc4ae01e1245504ba9bc5a1b3766",
+    "normalized_shapes.json": "d2b0cea74b48a2097763257cdef512c414dfc867a80960009b9f8ca3b6772d82",
+    "ordering_and_matching.json": "f50b28b68fad20d8036314c7a4e5668355a9e131435ffd7dc07dfbefd60a5184",
+    "policy_evaluation.json": "c8c830b8e24554bd848bcf3cebd84dec49e3165fe89b93dc633b4ecfe0e43bbc",
+    "variables.json": "d813432f27658ef1d26855d428bdd4960ca22ac3ef4549f26ed4c38db939e115"
+  },
+  "metadata": {
+    "action_evidence_fingerprint_version": "action-evidence-fingerprint/1",
+    "database_schema_version": 9,
+    "policy_evaluator_version": "policy-evaluator/1"
+  },
+  "oracle_source_sha256": {
+    "packages/call-baxter/src/call_baxter/models.py": "22ca85f41ad7c331af6e8bb7ba258101e11739cd2e32a578d742d40e864e8b01",
+    "packages/call-baxter/src/call_baxter/rules.py": "6ff2f28772d899365683cc83c503960de25e8ad293b7c81739150b2051745eb7",
+    "packages/call-baxter/src/call_baxter/runtime_actions.py": "7e522e5f756e370ecc54b53effeae9b162954dcc93912ee4547a49190e730adf",
+    "packages/call-baxter/src/call_baxter/runtime_rules.py": "0c1cfd477a5cc96a4bf0536063b439d5b01ab2649d00a4276a1d07726c014379",
+    "packages/call-baxter/src/call_baxter/store/db.py": "295439655aaaff70f741e26d21d9406a80f8f2eff8f79a74161eef5180ddd98c",
+    "packages/call-baxter/src/call_baxter/template.py": "f1607b263d4f25d8388f67cca165bbf5a9271cebeae2d0a4fd1ddceb5560e4e2"
+  },
+  "side_effect_contract": {
+    "external_network_or_http": false,
+    "production_plugins_loaded": false,
+    "telegram_mastodon_bluesky_x": false,
+    "temporary_sqlite_only": true
+  }
+}

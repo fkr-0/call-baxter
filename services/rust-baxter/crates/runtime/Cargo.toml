@@ -1,0 +1,24 @@
+[package]
+name = "rust-baxter-runtime"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+license = "MIT"
+description = "Production scheduler runtime, SQLite writer, and Python EventBus bridge for Rust Baxter"
+
+[dependencies]
+call-baxter-store = { path = "../store" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+fs2 = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+rusqlite = { version = "0.40", default-features = false, features = ["bundled"] }
+rust-baxter-scheduler = { path = "../scheduler" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tokio = { version = "1.0", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+uuid = { version = "1.0", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3.10"

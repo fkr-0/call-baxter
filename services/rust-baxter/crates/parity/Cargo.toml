@@ -1,0 +1,15 @@
+[package]
+name = "rust-baxter-parity"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+license = "MIT"
+description = "Read-only adversarial parity gate for Rust Baxter"
+
+[dependencies]
+call-baxter-store = { path = "../store" }
+rust-baxter-core = { path = "../core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"

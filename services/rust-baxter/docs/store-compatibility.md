@@ -157,16 +157,22 @@ best-effort fingerprint and not a claim that the historical digest is invalid. M
 JSON similarly returns an explicit compatibility error; unlike Python's status helper, Rust does not
 collapse that condition into the generic `mismatch` classification.
 
-## Intentionally not owned yet
+## Ownership of this crate versus the production runtime
 
-This crate does not own:
+This **store compatibility crate** remains read-only and does not own:
 
 - schema creation, migration, `user_version` mutation, or WAL mode changes;
-- any INSERT/UPDATE/DELETE, dual-write path, or Python/Rust shared-writer protocol;
-- schedule claims, leases, rate-limit mutation, ingress mutation, plugin state mutation, or retention;
-- evidence repair/re-signing or synthesis of legacy fingerprints;
-- action execution, retry, replay authorization, or external side effects;
-- a cutover mechanism from Python writer to Rust writer.
+- any INSERT/UPDATE/DELETE or evidence repair/re-signing;
+- schedule claims, leases, rate-limit mutation, ingress mutation, plugin-state mutation, or retention;
+- action execution, retry, replay authorization, or external side effects.
 
-Rust should become a durable writer only after the pure/runtime conformance work and shadow evidence
-replay establish the required parity and an explicit single-writer cutover is designed.
+A separate `crates/runtime` adapter now reuses this crate's compatibility gate before opening the same
+schema-v9 file read-write for an explicitly authorized **scheduler-only** cutover. That adapter may
+mutate schedules, schedule claims, and the scheduler-backoff plugin-state namespace while holding the
+shared scheduler-writer fence. It still does not initialize or migrate the database.
+
+Python remains authoritative for events/actions/evidence during this transitional mode, and Rust
+rejects event/action retention until that durability domain is transferred separately. See
+`production-scheduler-cutover.md` for the precise ownership and rollback contract. The broader global
+writer cutover remains gated on parity/shadow evidence rather than being implied by this scoped
+adapter.
