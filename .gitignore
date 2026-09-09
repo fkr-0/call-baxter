@@ -42,6 +42,7 @@ todo.yml
 packages/call-baxter/examples/*.db
 
 # Runtime/deploy state
+/services/rust-baxter/target/
 infra/run/
 infra/data/
 infra/caddy_data/
